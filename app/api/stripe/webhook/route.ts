@@ -40,7 +40,7 @@ export async function POST(request: NextRequest) {
         if (claim.count === 0) return;
         // The environment (live / test) Stripe reports: print orders are only sent for payments of the site's own environment.
         await tx.payment.update({ where: { id: payment.id }, data: { status: "SUCCEEDED", stripePaymentIntentId: typeof session.payment_intent === "string" ? session.payment_intent : undefined, raw: { eventId: event.id, type: event.type, environment: stripeEnvironment(event.livemode) } } });
-        if (order.discountUsages.length) await tx.discount.update({ where: { id: order.discountUsages[0].discountId }, data: { usedCount: { increment: 1 } } });
+        if (order.discountUsages.length) await tx.discount.update({ where: { id: order.discountUsages[0].discountId }, data: { usedCount: { increment: 1 } }, select: { id: true } });
         const lineIds = Array.isArray(order.cartLineIds) ? order.cartLineIds.filter((value): value is string => typeof value === "string") : [];
         if (order.customerId) await tx.cartLine.deleteMany({ where: lineIds.length ? { customerId: order.customerId, id: { in: lineIds } } : { customerId: order.customerId } });
       } else if (event.type === "checkout.session.async_payment_failed" || event.type === "checkout.session.expired") {

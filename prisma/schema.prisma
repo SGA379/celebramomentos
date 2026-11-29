@@ -403,6 +403,9 @@ model Discount {
   usedCount      Int             @default(0)
   active         Boolean         @default(true)
   expiresAt      DateTime?
+  // Set when a code that past orders used is deleted in admin: it is disabled and hidden from the list, but
+  // the row stays so those orders keep their discount record.
+  archivedAt     DateTime?
   usages         DiscountUsage[]
   createdAt      DateTime        @default(now())
   updatedAt      DateTime        @updatedAt

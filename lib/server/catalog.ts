@@ -27,17 +27,19 @@ export async function ensureCatalog() {
     update: {},
     create: { slug: "express", name: "Entrega express", priceCents: 800, freeFromCents: 3500, active: true },
   });
-  await prisma.discount.upsert({
-    where: { code: "HOLA10" },
-    update: {},
-    create: { code: "HOLA10", percentage: 10, active: true },
-  });
-  // Reusable coupon for customers who share their creation (checked by hand, no usage cap).
-  await prisma.discount.upsert({
-    where: { code: SHARE_DISCOUNT_CODE },
-    update: {},
-    create: { code: SHARE_DISCOUNT_CODE, percentage: 10, active: true },
-  });
+  await seedDiscountCodes();
+}
+
+// The starter codes are created once, on a new shop. Afterwards the admin owns them: one that was renamed or
+// deleted in Admin → Discount codes is never created again.
+const DISCOUNT_SEED_KEY = "discount_codes_seeded";
+// HOLA10, and the reusable coupon for customers who share their creation (checked by hand, no usage cap).
+const STARTER_DISCOUNTS = ["HOLA10", SHARE_DISCOUNT_CODE];
+
+export async function seedDiscountCodes() {
+  if (await prisma.siteSetting.findUnique({ where: { key: DISCOUNT_SEED_KEY }, select: { id: true } })) return;
+  for (const code of STARTER_DISCOUNTS) await prisma.discount.upsert({ where: { code }, update: {}, create: { code, percentage: 10, active: true }, select: { id: true } });
+  await prisma.siteSetting.upsert({ where: { key: DISCOUNT_SEED_KEY }, update: {}, create: { key: DISCOUNT_SEED_KEY, value: new Date().toISOString(), isSecret: true } });
 }
 
 const UNAVAILABLE_PRODUCT = "Este producto ya no está disponible. Elimínalo de tu cesta para continuar.";
