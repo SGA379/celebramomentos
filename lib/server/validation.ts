@@ -184,7 +184,18 @@ export const templateSchema = z.object({
 // Cover image of a template: an asset already uploaded through /api/uploads.
 export const templateImageSchema = z.object({ templateId: z.string().cuid(), assetId: z.string().cuid(), alt: z.string().trim().max(300).nullable().optional() });
 export const settingSchema = z.object({ key: z.string().trim().min(1).max(120), value: z.string().max(5000), isSecret: z.boolean().optional() });
-export const discountSchema = z.object({ code: z.string().trim().min(3).max(40).regex(/^[a-zA-Z0-9_-]+$/), percentage: z.number().int().min(1).max(100).optional().nullable(), amountCents: z.number().int().nonnegative().optional().nullable(), minOrderCents: z.number().int().nonnegative().optional().nullable(), maxUses: z.number().int().positive().optional().nullable(), expiresAt: z.string().datetime().optional().nullable(), active: z.boolean().optional() }).refine((data) => Boolean(data.percentage) !== Boolean(data.amountCents), { message: "Set either percentage or amountCents" });
+// Admin discount codes. A code is either a percentage or a fixed amount, never both.
+const discountFields = {
+  code: z.string().trim().min(3, "The code needs at least 3 characters").max(40, "The code can have at most 40 characters").regex(/^[a-zA-Z0-9_-]+$/, "Use only letters, numbers, - and _ in the code (no spaces)"),
+  percentage: z.number().int("A percentage must be a whole number").min(1, "A percentage must be at least 1").max(100, "A percentage cannot be more than 100").nullable().optional(),
+  amountCents: z.number().int("Use at most 2 decimals").positive("A fixed amount must be more than 0").max(10_000_000, "The amount is too large").nullable().optional(),
+  minOrderCents: z.number().int().nonnegative("The minimum order cannot be negative").max(10_000_000).nullable().optional(),
+  maxUses: z.number().int("The usage limit must be a whole number").positive("The usage limit must be at least 1").max(1_000_000).nullable().optional(),
+  expiresAt: z.string().datetime("The expiry date is not valid").nullable().optional(),
+  active: z.boolean().optional(),
+};
+export const discountSchema = z.object(discountFields).strict().refine((data) => Boolean(data.percentage) !== Boolean(data.amountCents), { message: "Choose a percentage or a fixed amount" });
+export const discountUpdateSchema = z.object({ ...discountFields, code: discountFields.code.optional() }).strict().refine((data) => !(data.percentage && data.amountCents), { message: "Choose a percentage or a fixed amount, not both" });
 export const checkoutSchema = z.object({
   email: z.string().email(),
   currency: z.string().length(3).default("eur"),

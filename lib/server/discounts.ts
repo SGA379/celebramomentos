@@ -6,8 +6,14 @@
 // (what is charged, inside a transaction) and, through the order, by Stripe and PayPal.
 import { createHash } from "crypto";
 import type { Discount, Prisma, PrismaClient } from "@prisma/client";
+import { discountAmountCents } from "@/lib/discount-amount";
 
 type Db = PrismaClient | Prisma.TransactionClient;
+
+// The columns checkout reads. Listed explicitly so pricing never depends on admin-only columns (archivedAt);
+// a deleted (archived) code is always inactive, so `active` alone decides.
+export const DISCOUNT_PRICING_FIELDS = { id: true, code: true, percentage: true, amountCents: true, minOrderCents: true, maxUses: true, usedCount: true, active: true, expiresAt: true } satisfies Prisma.DiscountSelect;
+export type PricingDiscount = Prisma.DiscountGetPayload<{ select: typeof DISCOUNT_PRICING_FIELDS }>;
 
 // Stripe cannot charge less than €0.50, so a code may not bring an order below it.
 export const MIN_CHARGE_CENTS = 50;
@@ -17,8 +23,10 @@ const COUNTED_STATUSES = ["PAID", "PROCESSING", "SHIPPED", "DELIVERED"] as const
 
 export type DiscountFailure = "not_found" | "expired" | "min_order" | "exhausted" | "too_small" | "rate_limited";
 export type DiscountVerdict =
-  | { ok: true; code: string; discount: Discount; discountCents: number }
+  | { ok: true; code: string; discount: PricingDiscount; discountCents: number }
   | { ok: false; code: string; reason: DiscountFailure; message: string };
+
+export { discountAmountCents };
 
 export const normalizeDiscountCode = (value: string | null | undefined) => (value || "").trim().toUpperCase();
 const euros = (cents: number) => `${(cents / 100).toFixed(2).replace(".", ",")} €`;
@@ -33,17 +41,9 @@ export const DISCOUNT_MESSAGES = {
   rate_limited: "Demasiados intentos. Espera un minuto antes de probar otro código.",
 } as const;
 
-// Amount taken off. Percentage codes apply to products + delivery; fixed codes to products only
-// (as the shop has always done). Never more than what is being paid.
-export function discountAmountCents(discount: Pick<Discount, "percentage" | "amountCents">, subtotalCents: number, shippingCents: number) {
-  const payable = subtotalCents + shippingCents;
-  const raw = discount.percentage ? Math.floor((payable * discount.percentage) / 100) : Math.min(discount.amountCents || 0, subtotalCents);
-  return Math.max(0, Math.min(raw, payable));
-}
-
 // How many times a code counts as used right now: paid orders, plus recent unpaid ones from
 // other customers (a customer retrying their own checkout does not block themselves).
-async function usesOf(db: Db, discount: Discount, customerId?: string | null) {
+async function usesOf(db: Db, discount: Pick<Discount, "id" | "usedCount">, customerId?: string | null) {
   const live = await db.discountUsage.count({
     where: {
       discountId: discount.id,
@@ -59,7 +59,7 @@ async function usesOf(db: Db, discount: Discount, customerId?: string | null) {
 export async function evaluateDiscount(db: Db, input: string | null | undefined, order: { subtotalCents: number; shippingCents: number; customerId?: string | null }): Promise<DiscountVerdict> {
   const code = normalizeDiscountCode(input);
   if (!code) return fail(code, "not_found", DISCOUNT_MESSAGES.not_found);
-  const discount = await db.discount.findUnique({ where: { code } });
+  const discount = await db.discount.findUnique({ where: { code }, select: DISCOUNT_PRICING_FIELDS });
   if (!discount || !discount.active || (!discount.percentage && !discount.amountCents)) return fail(code, "not_found", DISCOUNT_MESSAGES.not_found);
   if (discount.expiresAt && discount.expiresAt <= new Date()) return fail(code, "expired", DISCOUNT_MESSAGES.expired);
   if (discount.minOrderCents && order.subtotalCents < discount.minOrderCents) return fail(code, "min_order", `Este código requiere un pedido mínimo de ${euros(discount.minOrderCents)} en productos.`);

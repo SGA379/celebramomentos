@@ -35,7 +35,7 @@ export async function POST(request: NextRequest) {
         if (claim.count === 0) return false;
         // The environment (live / test) Stripe reports for the session: print orders are only sent for payments of the site's own environment.
         await tx.payment.updateMany({ where: { orderId: order.id, status: "PENDING" }, data: { status: "SUCCEEDED", stripeCheckoutId: session.id, stripePaymentIntentId: typeof session.payment_intent === "string" ? session.payment_intent : undefined, raw: { sessionId: session.id, environment: stripeEnvironment(session.livemode) } } });
-        if (order.discountUsages.length) await tx.discount.update({ where: { id: order.discountUsages[0].discountId }, data: { usedCount: { increment: 1 } } });
+        if (order.discountUsages.length) await tx.discount.update({ where: { id: order.discountUsages[0].discountId }, data: { usedCount: { increment: 1 } }, select: { id: true } });
         const lineIds = Array.isArray(order.cartLineIds) ? order.cartLineIds.filter((value): value is string => typeof value === "string") : [];
         await tx.cartLine.deleteMany({ where: lineIds.length ? { customerId: customer.id, id: { in: lineIds } } : { customerId: customer.id } });
         return true;

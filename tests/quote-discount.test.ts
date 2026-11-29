@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Discount } from "@prisma/client";
 import { resetDiscountAttempts } from "@/lib/server/discounts";
 
-const base: Discount = { id: "d1", code: "VERANO10", percentage: 10, amountCents: null, minOrderCents: null, maxUses: null, usedCount: 0, active: true, expiresAt: null, createdAt: new Date(), updatedAt: new Date() };
+const base: Discount = { id: "d1", code: "VERANO10", percentage: 10, amountCents: null, minOrderCents: null, maxUses: null, usedCount: 0, active: true, expiresAt: null, archivedAt: null, createdAt: new Date(), updatedAt: new Date() };
 let discounts: Discount[] = [base];
 vi.mock("@/lib/server/prisma", () => ({ prisma: { discount: { findUnique: async ({ where }: { where: { code: string } }) => discounts.find((item) => item.code === where.code) ?? null }, discountUsage: { count: async () => 0 } } }));
 vi.mock("@/lib/server/auth", () => ({ getCustomerSession: async () => null }));

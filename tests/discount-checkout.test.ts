@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { Prisma, type Discount } from "@prisma/client";
 
 const store = { discounts: [] as Discount[], live: 0, created: [] as Record<string, unknown>[], txRuns: 0, serializationFailure: false };
-const base: Discount = { id: "d1", code: "VERANO10", percentage: 10, amountCents: null, minOrderCents: null, maxUses: null, usedCount: 0, active: true, expiresAt: null, createdAt: new Date(), updatedAt: new Date() };
+const base: Discount = { id: "d1", code: "VERANO10", percentage: 10, amountCents: null, minOrderCents: null, maxUses: null, usedCount: 0, active: true, expiresAt: null, archivedAt: null, createdAt: new Date(), updatedAt: new Date() };
 
 const db = {
   discount: { findUnique: async ({ where }: { where: { code: string } }) => store.discounts.find((item) => item.code === where.code) ?? null },

@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import type { Discount } from "@prisma/client";
 import { MIN_CHARGE_CENTS, clientKey, discountAmountCents, discountAttemptsBlocked, evaluateDiscount, publicVerdict, recordDiscountFailure, resetDiscountAttempts } from "@/lib/server/discounts";
 
-const base: Discount = { id: "d1", code: "VERANO10", percentage: 10, amountCents: null, minOrderCents: null, maxUses: null, usedCount: 0, active: true, expiresAt: null, createdAt: new Date(), updatedAt: new Date() };
+const base: Discount = { id: "d1", code: "VERANO10", percentage: 10, amountCents: null, minOrderCents: null, maxUses: null, usedCount: 0, active: true, expiresAt: null, archivedAt: null, createdAt: new Date(), updatedAt: new Date() };
 
 // A fake database holding the Discount table and the usage count the live check reads.
 const dbWith = (discounts: Partial<Discount>[], liveUses = 0) => ({
@@ -58,7 +58,8 @@ describe("discount codes are accepted only when the owner created them", () => {
 describe("the amount is calculated by the server", () => {
   it("percentage codes apply to products + delivery, fixed codes to products, never beyond what is paid", () => {
     expect(discountAmountCents({ percentage: 10, amountCents: null }, 2000, 500)).toBe(250);
-    expect(discountAmountCents({ percentage: 33, amountCents: null }, 999, 0)).toBe(329);
+    // 329.67 cents rounds to the nearest cent.
+    expect(discountAmountCents({ percentage: 33, amountCents: null }, 999, 0)).toBe(330);
     expect(discountAmountCents({ percentage: null, amountCents: 500 }, 2000, 500)).toBe(500);
     expect(discountAmountCents({ percentage: null, amountCents: 9000 }, 2000, 500)).toBe(2000);
     expect(discountAmountCents({ percentage: null, amountCents: null }, 2000, 500)).toBe(0);
