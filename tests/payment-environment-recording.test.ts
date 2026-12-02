@@ -15,7 +15,8 @@ vi.mock("@/lib/server/prisma", () => {
   };
   return { prisma: {
     ...tx,
-    payment: { ...tx.payment, findUnique: async () => ({ id: "p1", provider: "paypal", orderId: "o1", status: "PENDING", order: order() }) },
+    // By PayPal order id: the payment being captured; by id: the stored record (raw as last written).
+    payment: { ...tx.payment, findUnique: async (args: { where: { id?: string } }) => (args.where.id ? { raw: state.paymentUpdates.at(-1)?.data.raw ?? null } : { id: "p1", provider: "paypal", orderId: "o1", status: "PENDING", order: order() }) },
     order: { ...tx.order, findUniqueOrThrow: async () => ({ ...order(), status: state.orderStatus }) },
     $transaction: async (work: (client: typeof tx) => unknown) => work(tx),
   } };
@@ -66,5 +67,13 @@ describe("PayPal capture", () => {
     await reconcilePayPalPayment("PAYPAL-1");
     expect(state.paymentUpdates.at(-1)!.data).toMatchObject({ status: "SUCCEEDED", raw: { environment: "test" } });
     expect(state.background).toEqual(["o1", "o1"]);
+  });
+
+  it("tells the return page whether the payment was live, from the environment recorded with it", async () => {
+    process.env.PAYPAL_MODE = "live";
+    expect(await reconcilePayPalPayment("PAYPAL-1")).toMatchObject({ status: "paid", livePayment: true });
+    state.orderStatus = "PENDING"; state.paymentUpdates = [];
+    process.env.PAYPAL_MODE = "sandbox";
+    expect(await reconcilePayPalPayment("PAYPAL-1")).toMatchObject({ status: "paid", livePayment: false });
   });
 });

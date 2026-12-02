@@ -58,3 +58,13 @@ describe("the payment records the environment Stripe reports", () => {
     }
   });
 });
+
+describe("what the success page needs for the purchase conversion", () => {
+  it("returns the ISO currency and whether Stripe took real money (only live sessions count)", async () => {
+    for (const [livemode, livePayment] of [[true, true], [false, false], [undefined, false]] as const) {
+      state.claims = [1]; state.status = "PENDING"; state.livemode = livemode;
+      const body = await (await confirm()).json();
+      expect(body).toMatchObject({ paid: true, livePayment, order: { id: "CM-1", amount: 22.5, currency: "EUR" } });
+    }
+  });
+});

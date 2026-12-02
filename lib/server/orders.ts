@@ -93,6 +93,7 @@ export function serializeOrder(order: {
   email: string;
   status: OrderStatus;
   totalCents: number;
+  currency?: string | null;
   createdAt: Date;
   shippingAddress: unknown;
   items: { name: string; quantity: number; personalization?: unknown }[];
@@ -112,6 +113,8 @@ export function serializeOrder(order: {
     item: order.items.map((item) => item.name + (item.quantity > 1 ? ` × ${item.quantity}` : "")).join(" · "),
     previews: order.items.map((item) => ({ name: item.name, preview: itemPreview(item.personalization) })).filter((item) => item.preview),
     amount: order.totalCents / 100,
+    // ISO 4217 code of the amount (stored lowercase, as Stripe uses it).
+    currency: (order.currency || "eur").toUpperCase(),
     // What the customer sees: the real progress (received → in preparation → shipped → delivered).
     status: STAGE_LABEL[stage],
     stage,
