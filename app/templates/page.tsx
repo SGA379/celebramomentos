@@ -46,13 +46,15 @@ export default function TemplatesPage() {
     ? {
         eyebrow: "TARJETAS PERSONALIZADAS",
         title: "Elige tu tipo de tarjeta",
-        body: "Tres estilos únicos para contar tu historia. Elige el que más te guste.",
+        body: "Tarjetas de cumpleaños y aniversario personalizadas en tres estilos: Tradicional, Collage y Magazine. Elige el que más te guste.",
+        detail: "¿Buscas una tarjeta de cumpleaños para amiga o una tarjeta de aniversario personalizada? Elige un estilo, añade tus fotos y escribe tu mensaje.",
         customize: "Empezar a personalizar",
       }
     : {
         eyebrow: "CARTÕES PERSONALIZADOS",
         title: "Escolhe o teu tipo de cartão",
         body: "Três estilos únicos para contar a tua história. Escolhe o que mais gostas.",
+        detail: undefined,
         customize: "Começar a personalizar",
       };
 
@@ -111,7 +113,7 @@ export default function TemplatesPage() {
       <SiteHeader active={language === "es" ? "Productos" : "Produtos"} />
       <main className="bg-[#fffaf5] py-16 md:py-24">
         <div className="container">
-          <PageIntro eyebrow={copy.eyebrow} title={copy.title} body={copy.body} />
+          <PageIntro eyebrow={copy.eyebrow} title={copy.title} body={copy.body} detail={copy.detail} />
 
           {/* 3 Visual Card Type Selectors */}
           <div className="mx-auto mt-12 grid max-w-[900px] gap-5 sm:grid-cols-3">

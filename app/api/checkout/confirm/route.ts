@@ -52,7 +52,8 @@ export async function POST(request: NextRequest) {
       ]);
     }
     const refreshed = await prisma.order.findUniqueOrThrow({ where: { id: order.id }, include: { items: true } });
-    return NextResponse.json({ order: serializeOrder(refreshed), paid: refreshed.status === "PAID" || refreshed.status === "PROCESSING" || refreshed.status === "SHIPPED" || refreshed.status === "DELIVERED" });
+    // livePayment: Stripe took real money (live keys). Test-mode payments are never reported as ad conversions.
+    return NextResponse.json({ order: serializeOrder(refreshed), paid: refreshed.status === "PAID" || refreshed.status === "PROCESSING" || refreshed.status === "SHIPPED" || refreshed.status === "DELIVERED", livePayment: stripeEnvironment(session.livemode) === "live" });
   } catch (reason) {
     return handleApiError(reason);
   }

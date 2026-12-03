@@ -496,8 +496,9 @@ export function SiteFooter() {
   );
 }
 
-export function PageIntro({ eyebrow, title, body }: { eyebrow: string; title: string; body?: string }) {
-  return <div className="mx-auto max-w-[710px] text-center"><p className="text-[10px] font-black tracking-[.2em] text-[#ee5264]">{eyebrow}</p><h1 className="serif mt-3 text-4xl font-bold tracking-[-.04em] sm:text-6xl">{title}</h1>{body && <p className="mx-auto mt-5 max-w-[560px] text-sm leading-7 text-[#737b90]">{body}</p>}</div>;
+// `detail` is an optional second paragraph under the intro, in the same style.
+export function PageIntro({ eyebrow, title, body, detail }: { eyebrow: string; title: string; body?: string; detail?: string }) {
+  return <div className="mx-auto max-w-[710px] text-center"><p className="text-[10px] font-black tracking-[.2em] text-[#ee5264]">{eyebrow}</p><h1 className="serif mt-3 text-4xl font-bold tracking-[-.04em] sm:text-6xl">{title}</h1>{body && <p className="mx-auto mt-5 max-w-[560px] text-sm leading-7 text-[#737b90]">{body}</p>}{detail && <p className="mx-auto mt-3 max-w-[560px] text-sm leading-7 text-[#737b90]">{detail}</p>}</div>;
 }
 
 export function Spinner({ size = 16, className = "" }: { size?: number; className?: string }) {

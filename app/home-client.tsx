@@ -172,7 +172,7 @@ export default function Home({ homepageImages }: { homepageImages: HomepageImage
       icon: "gift",
       title: es ? "Cumpleaños" : "Aniversários",
       body: es
-        ? "Una tarjeta o regalo que sí guardarán."
+        ? "Tarjetas de cumpleaños especiales y regalos que sí guardarán."
         : "Um cartão ou presente que vão guardar.",
       tile: "bg-[#fde8e4] text-[#ee5264]",
       glow: "bg-[#ee5264]/15",
@@ -198,6 +198,9 @@ export default function Home({ homepageImages }: { homepageImages: HomepageImage
       body: es
         ? "Celebra vuestra historia a vuestra manera."
         : "Celebra a vossa história à vossa maneira.",
+      detail: es
+        ? "Si buscas regalos personalizados para San Valentín, crea una tarjeta, un calendario o una taza con vuestras fotos y un mensaje escrito por ti."
+        : undefined,
       tile: "bg-[#efe7f9] text-[#7a52c7]",
       glow: "bg-[#7a52c7]/15",
       span: "lg:col-span-2",
@@ -607,6 +610,11 @@ export default function Home({ homepageImages }: { homepageImages: HomepageImage
                     <p className="mt-2 max-w-[380px] text-[15px] font-semibold leading-6 text-[#3f4863]">
                       {moment.body}
                     </p>
+                    {moment.detail && (
+                      <p className="mt-2 max-w-[380px] text-[15px] font-semibold leading-6 text-[#3f4863]">
+                        {moment.detail}
+                      </p>
+                    )}
                   </div>
                 </article>
               ))}
