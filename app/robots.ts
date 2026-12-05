@@ -5,7 +5,7 @@ import { PRODUCTION_SITE_URL } from "@/lib/server/site-url";
 // for search results. Points crawlers to the sitemap (app/sitemap.ts).
 export default function robots(): MetadataRoute.Robots {
   return {
-    rules: { userAgent: "*", allow: "/", disallow: ["/admin", "/api/"] },
+    rules: { userAgent: "*", allow: "/", disallow: ["/cart", "/account", "/admin", "/api/"] },
     sitemap: `${PRODUCTION_SITE_URL}/sitemap.xml`,
   };
 }
