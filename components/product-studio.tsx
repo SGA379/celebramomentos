@@ -19,7 +19,7 @@ import { CALENDAR_COVER_INDEX, CALENDAR_PHOTOS, MAX_PRODUCT_PHOTOS, MAX_SELECTIO
 import { MAX_UPLOAD_MB, UPLOAD_ACCEPT, UPLOAD_FORMATS, photoGuide, prepareUpload, type PhotoGuide } from "@/lib/image-guide";
 import { RootState, defaultCardCustomization, saveCartItem, type CatalogSelection, type ProductSelection } from "@/lib/store";
 import { PosterHanger, hangerColorFrom, orientationFrom } from "@/components/poster-hanger";
-import { PublishedProducts, catalogImage, useCatalogProducts } from "@/components/published-products"; 
+import { PublishedProducts, catalogImage, catalogImageAlt, useCatalogProducts } from "@/components/published-products";
 
 // Every studio sells the products created in admin → Products for its category:
 // sizes, prices and options come from the database; the studio adds the photo
@@ -309,7 +309,7 @@ function CatalogControls({ studio, es, sizeLabel, variantName, hideOption }: { s
     {studio.unavailable && <p role="status" className="rounded-xl border border-[#f3c6c2] bg-[#fff0e8] px-3 py-2.5 text-xs font-bold text-[#c94758]">{es ? "El producto que buscabas ya no está disponible. Te mostramos otro de la misma categoría." : "O produto que procuravas já não está disponível. Mostramos-te outro da mesma categoria."}</p>}
     <div className="flex gap-3 rounded-2xl border border-[#e8d5cc] bg-[#fff6f0] p-3">
       {/* eslint-disable-next-line @next/next/no-img-element */}
-      <img src={catalogImage(selected)} alt="" className="h-16 w-16 shrink-0 rounded-xl object-cover" />
+      <img src={catalogImage(selected)} alt={catalogImageAlt(selected, es)} className="h-16 w-16 shrink-0 rounded-xl object-cover" />
       <div className="min-w-0 flex-1">
         <p className="text-sm font-black text-[#182443]">{selected.name}</p>
         {selected.description && <p className="mt-1 text-xs leading-5 text-[#6c584c]">{selected.description}</p>}

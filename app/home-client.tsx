@@ -17,6 +17,7 @@ type Category = {
   description: string;
   href: string;
   image: string;
+  alt?: string;
   accent: string;
   price: string;
   position?: string;
@@ -105,6 +106,64 @@ export default function Home({ homepageImages }: { homepageImages: HomepageImage
   const priceLabel = (kind: ProductKind) => fromPrices[kind] === undefined ? "" : `${es ? "Desde" : "Desde"} ${(fromPrices[kind]! / 100).toFixed(2).replace(".", ",")} €`;
   // The admin's uploaded image for a slot, else the built-in one.
   const img = (id: HomepageImageId) => homepageImages[id] || HOMEPAGE_IMAGE_DEFAULTS[id];
+  const imageAlt = (id: HomepageImageId) => {
+    const descriptions: Partial<Record<HomepageImageId, { es: string; pt: string }>> = {
+      "category.WALL_ART": {
+        es: "Tres pósters de arte de pared personalizados con fotos",
+        pt: "Três posters de arte de parede personalizados com fotografias",
+      },
+      "category.MAGNET": {
+        es: "Imanes rectangulares personalizados con fotos para nevera",
+        pt: "Ímanes retangulares personalizados com fotografias para frigorífico",
+      },
+      "category.MUG": {
+        es: "Taza de cerámica personalizada con foto",
+        pt: "Caneca de cerâmica personalizada com fotografia",
+      },
+      "how.1": {
+        es: "Elegir un producto personalizado para empezar",
+        pt: "Escolher um produto personalizado para começar",
+      },
+      "how.2": {
+        es: "Subir fotos y escribir un mensaje personalizado",
+        pt: "Carregar fotografias e escrever uma mensagem personalizada",
+      },
+      "how.3": {
+        es: "Previsualizar la creación personalizada antes de pedir",
+        pt: "Pré-visualizar a criação personalizada antes de encomendar",
+      },
+      "moments.birthday": {
+        es: "Familia celebrando un cumpleaños con un regalo personalizado",
+        pt: "Família a celebrar um aniversário com um presente personalizado",
+      },
+      "moments.family": {
+        es: "Recuerdos familiares en fotos personalizadas",
+        pt: "Memórias de família em fotografias personalizadas",
+      },
+      "moments.holidays": {
+        es: "Regalos personalizados para Navidad y celebraciones",
+        pt: "Presentes personalizados para o Natal e outras celebrações",
+      },
+      "moments.home": {
+        es: "Arte de pared personalizado para decorar el hogar",
+        pt: "Arte de parede personalizado para decorar a casa",
+      },
+      "transform.wall-before": {
+        es: "Foto antes de convertirse en arte de pared personalizado",
+        pt: "Fotografia antes de se transformar em arte de parede personalizado",
+      },
+      "transform.wall-after": {
+        es: "Arte de pared personalizado hecho con la foto",
+        pt: "Arte de parede personalizado criado a partir da fotografia",
+      },
+      "inspire.sizes": {
+        es: "Ideas de tamaños y diseños de arte de pared personalizado",
+        pt: "Ideias de tamanhos e designs de arte de parede personalizada",
+      },
+    };
+    const description = descriptions[id];
+    return description ? (es ? description.es : description.pt) : "";
+  };
   const categories: Category[] = [
     {
       name: es ? "Tarjetas" : "Cartões",
@@ -133,6 +192,7 @@ export default function Home({ homepageImages }: { homepageImages: HomepageImage
         : "Poster em papel mate clássico com suporte de madeira",
       href: "/wall-art",
       image: img("category.WALL_ART"),
+      alt: imageAlt("category.WALL_ART"),
       accent: "bg-[#e7f1eb]",
       price: priceLabel("WALL_ART"),
     },
@@ -143,6 +203,7 @@ export default function Home({ homepageImages }: { homepageImages: HomepageImage
         : "Ímanes retangulares de 7,6 × 5,1 cm com as tuas fotos",
       href: "/magnets",
       image: img("category.MAGNET"),
+      alt: imageAlt("category.MAGNET"),
       accent: "bg-[#e8e7f6]",
       price: priceLabel("MAGNET"),
     },
@@ -163,6 +224,7 @@ export default function Home({ homepageImages }: { homepageImages: HomepageImage
         : "Caneca de cerâmica premium com as tuas fotos favoritas",
       href: "/mugs",
       image: img("category.MUG"),
+      alt: imageAlt("category.MUG"),
       accent: "bg-[#fff2e8]",
       price: priceLabel("MUG"),
     },
@@ -178,6 +240,7 @@ export default function Home({ homepageImages }: { homepageImages: HomepageImage
       glow: "bg-[#ee5264]/15",
       span: "lg:col-span-2",
       image: img("moments.birthday"),
+      alt: imageAlt("moments.birthday"),
       overlay: overlay("255,247,245"),
     },
     {
@@ -190,6 +253,7 @@ export default function Home({ homepageImages }: { homepageImages: HomepageImage
       glow: "bg-[#2f7d57]/15",
       span: "lg:col-span-2",
       image: img("moments.family"),
+      alt: imageAlt("moments.family"),
       overlay: overlay("244,250,246"),
     },
     {
@@ -205,6 +269,7 @@ export default function Home({ homepageImages }: { homepageImages: HomepageImage
       glow: "bg-[#7a52c7]/15",
       span: "lg:col-span-2",
       image: img("moments.anniversary"),
+      alt: imageAlt("moments.anniversary"),
       overlay: overlay("250,247,253"),
     },
     {
@@ -217,6 +282,7 @@ export default function Home({ homepageImages }: { homepageImages: HomepageImage
       glow: "bg-[#f2af27]/20",
       span: "lg:col-span-3",
       image: img("moments.holidays"),
+      alt: imageAlt("moments.holidays"),
       overlay: overlay("255,253,244"),
     },
     {
@@ -229,6 +295,7 @@ export default function Home({ homepageImages }: { homepageImages: HomepageImage
       glow: "bg-[#4b52b8]/15",
       span: "sm:col-span-2 lg:col-span-3",
       image: img("moments.home"),
+      alt: imageAlt("moments.home"),
       overlay: overlay("244,245,253"),
     },
   ];
@@ -374,7 +441,7 @@ export default function Home({ homepageImages }: { homepageImages: HomepageImage
                       <>
                         <img
                           src={category.image}
-                          alt=""
+                          alt={category.alt ?? ""}
                           className="absolute inset-0 h-full w-full object-cover transition duration-700 group-hover:scale-105"
                           style={{ objectPosition: category.position }}
                         />
@@ -387,7 +454,7 @@ export default function Home({ homepageImages }: { homepageImages: HomepageImage
                     ) : (
                       <img
                         src={category.image}
-                        alt=""
+                        alt={category.alt ?? ""}
                         className={`h-full w-full object-cover transition duration-700 group-hover:scale-105 ${
                           // The built-in phone case image is a collage that needs the zoom; an uploaded image is shown as is.
                           category.href === "/phone-cases" && category.image === HOMEPAGE_IMAGE_DEFAULTS["category.PHONE_CASE"] ? "scale-[2.15]" : ""
@@ -457,6 +524,7 @@ export default function Home({ homepageImages }: { homepageImages: HomepageImage
                   tile: "bg-[#fde8e4] text-[#ee5264]",
                   glow: "bg-[#ee5264]/15",
                   image: img("how.1"),
+                  alt: imageAlt("how.1"),
                   overlay: overlay("255,249,246"),
                   watermark: "text-[#ee5264]/20",
                 },
@@ -472,6 +540,7 @@ export default function Home({ homepageImages }: { homepageImages: HomepageImage
                   tile: "bg-[#e3f1e9] text-[#2f7d57]",
                   glow: "bg-[#2f7d57]/15",
                   image: img("how.2"),
+                  alt: imageAlt("how.2"),
                   overlay: overlay("243,249,245"),
                   watermark: "text-[#2f7d57]/20",
                 },
@@ -485,6 +554,7 @@ export default function Home({ homepageImages }: { homepageImages: HomepageImage
                   tile: "bg-[#efe7f9] text-[#7a52c7]",
                   glow: "bg-[#7a52c7]/15",
                   image: img("how.3"),
+                  alt: imageAlt("how.3"),
                   overlay: overlay("249,245,253"),
                   watermark: "text-[#7a52c7]/20",
                 },
@@ -497,7 +567,7 @@ export default function Home({ homepageImages }: { homepageImages: HomepageImage
                   <div className="absolute inset-0 overflow-hidden">
                     <img
                       src={step.image}
-                      alt=""
+                      alt={step.alt}
                       className="h-full w-full object-cover transition duration-700 group-hover:scale-105"
                     />
                     <div
@@ -581,7 +651,7 @@ export default function Home({ homepageImages }: { homepageImages: HomepageImage
                   <div className="absolute inset-0 overflow-hidden">
                     <img
                       src={moment.image}
-                      alt=""
+                      alt={moment.alt}
                       className="h-full w-full object-cover transition duration-700 group-hover:scale-105"
                     />
                     <div
@@ -678,11 +748,7 @@ export default function Home({ homepageImages }: { homepageImages: HomepageImage
                 <div className="relative aspect-[3/4] overflow-hidden">
                   <img
                     src={img("inspire.sizes")}
-                    alt={
-                      es
-                        ? "Láminas enmarcadas de distintos tamaños en una pared"
-                        : "Impressões emolduradas de vários tamanhos numa parede"
-                    }
+                    alt={imageAlt("inspire.sizes")}
                     className="h-full w-full object-cover transition duration-700 group-hover:scale-105"
                   />
                   <div className="absolute inset-0 bg-gradient-to-t from-[#182443]/80 via-[#182443]/20 to-transparent" />
@@ -766,6 +832,8 @@ export default function Home({ homepageImages }: { homepageImages: HomepageImage
               <Transformation
                 before={img("transform.wall-before")}
                 after={img("transform.wall-after")}
+                beforeAlt={imageAlt("transform.wall-before")}
+                afterAlt={imageAlt("transform.wall-after")}
                 label={
                   es
                     ? "Tu foto → arte de pared personalizada"
@@ -1221,23 +1289,27 @@ function MagazineShowcaseCard({ language, image }: { language: "es" | "pt"; imag
 function Transformation({
   before,
   after,
+  beforeAlt,
+  afterAlt,
   label,
 }: {
   before: string;
   after: string;
+  beforeAlt?: string;
+  afterAlt?: string;
   label: string;
 }) {
   return (
     <article className="group rounded-[32px] border border-white/10 bg-white/[.06] p-5 shadow-2xl shadow-black/10 transition duration-300 hover:bg-white/[.09] sm:p-8">
       <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-3 sm:gap-5">
         <div className="relative aspect-square overflow-hidden rounded-[22px] bg-white/10 ring-1 ring-white/10">
-          <img src={before} alt="" className="h-full w-full object-cover" />
+          <img src={before} alt={beforeAlt ?? ""} className="h-full w-full object-cover" />
         </div>
         <span className="flex h-11 w-11 items-center justify-center rounded-full bg-[#f8c75e] text-[#182443] shadow-lg shadow-[#f8c75e]/25 transition duration-300 group-hover:translate-x-0.5">
           <Icon name="arrow" size={18} />
         </span>
         <div className="relative aspect-square overflow-hidden rounded-[22px] bg-white ring-1 ring-white/10">
-          <img src={after} alt="" className="h-full w-full object-cover" />
+          <img src={after} alt={afterAlt ?? ""} className="h-full w-full object-cover" />
         </div>
       </div>
       <h3 className="mt-7 text-center text-base font-black">{label}</h3>
