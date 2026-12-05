@@ -137,9 +137,6 @@ export default function TemplatesPage() {
 
 {/* 3 Visual Card Type Selectors */}
 <div className="mx-auto mt-12 grid max-w-[900px] gap-5 sm:grid-cols-3">
-
-          {/* 3 Visual Card Type Selectors */}
-          <div className="mx-auto mt-12 grid max-w-[900px] gap-5 sm:grid-cols-3">
             {cardTypes.map((type) => (
               <button
                 key={type.id}
