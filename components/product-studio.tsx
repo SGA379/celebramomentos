@@ -19,7 +19,7 @@ import { CALENDAR_COVER_INDEX, CALENDAR_PHOTOS, MAX_PRODUCT_PHOTOS, MAX_SELECTIO
 import { MAX_UPLOAD_MB, UPLOAD_ACCEPT, UPLOAD_FORMATS, photoGuide, prepareUpload, type PhotoGuide } from "@/lib/image-guide";
 import { RootState, defaultCardCustomization, saveCartItem, type CatalogSelection, type ProductSelection } from "@/lib/store";
 import { PosterHanger, hangerColorFrom, orientationFrom } from "@/components/poster-hanger";
-import { PublishedProducts, catalogImage, useCatalogProducts } from "@/components/published-products";
+import { PublishedProducts, catalogImage, useCatalogProducts } from "@/components/published-products"; 
 
 // Every studio sells the products created in admin → Products for its category:
 // sizes, prices and options come from the database; the studio adds the photo
