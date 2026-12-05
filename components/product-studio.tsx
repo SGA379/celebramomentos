@@ -415,8 +415,7 @@ function StudioShell({
   variantName?: VariantName;
   hideOption?: OptionFilter;
   internalLinks?: React.ReactNode;
-}) { eyebrow: string; title: string; body: string; detail?: string; controls: React.ReactNode; preview: React.ReactNode; es: boolean; studio: StudioCatalog; catalogTitle: string; action?: StudioAction; sizeLabel?: string; variantName?: VariantName; hideOption?: OptionFilter }) {
-  // Same rule as the print-file check on the server (lib/print-quality.ts): a photo far too small cannot be
+}) {  // Same rule as the print-file check on the server (lib/print-quality.ts): a photo far too small cannot be
   // ordered; a small one can, once the customer confirms they accept a less sharp print — the order is
   // then sent to the print shop automatically.
   const photoSizes = usePhotoSizes(givenAction?.photos || []);
