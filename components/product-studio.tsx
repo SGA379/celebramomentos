@@ -539,7 +539,40 @@ export function CalendarStudio() {
       <div className="p-4 sm:p-6"><div className="flex items-end justify-between border-b border-[#182443] pb-3"><h3 className="serif text-2xl font-bold uppercase sm:text-3xl">{monthNames[month]}</h3><span className="text-[10px] font-black">{year}</span></div><div className="mt-3 grid grid-cols-7 gap-px bg-[#eadfd8]">{Array.from({ length: 42 }).map((_, index) => { const day = index - offset + 1; return <span key={index} className="flex aspect-square items-start justify-end bg-white p-1 text-[7px] text-[#59627b]">{day >= 1 && day <= days ? day : ""}</span>; })}</div></div></div>;
   const preview = <div className="mx-auto max-w-[560px]">{page}
     <div className="mt-4 flex flex-wrap justify-center gap-1.5">{order.map((index) => { const name = index === CALENDAR_COVER_INDEX ? coverLabel : monthNames[index].slice(0, 3); return <button key={index} type="button" onClick={() => setSlot(index)} aria-pressed={slot === index} className={`rounded-full px-2.5 py-1 text-[9px] font-black uppercase ${slot === index ? "bg-[#182443] text-white" : photos[index] ? "bg-[#e8f5ed] text-[#24714b]" : "bg-white text-[#9297a4]"}`}>{name}{photos[index] ? " ✓" : ""}</button>; })}</div></div>;
-  return <StudioShell eyebrow={es ? "CALENDARIOS PERSONALIZADOS" : "CALENDÁRIOS PERSONALIZADOS"} title={es ? "Un año lleno de los tuyos" : "Um ano cheio dos teus"} body={es ? "Haz tu propio calendario: elige el tamaño, añade una portada y una fotografía para cada mes del año." : "Escolhe o tamanho, adiciona uma capa e uma fotografia para cada mês do ano."} detail={es ? "Crea un calendario familiar personalizado con una fotografía para cada mes y una portada a tu elección, en tamaño A4 o A3." : undefined} controls={controls} preview={preview} es={es} studio={studio} catalogTitle={es ? "Calendarios disponibles" : "Calendários disponíveis"} action={catalogAction(studio, cart, es, photos, {}, "/calendars", { printFileAt })} />;
+  return <StudioShell eyebrow={es ? "CALENDARIOS PERSONALIZADOS" : "CALENDÁRIOS PERSONALIZADOS"} title={es ? "Un año lleno de los tuyos" : "Um ano cheio dos teus"} body={es ? "Haz tu propio calendario: elige el tamaño, añade una portada y una fotografía para cada mes del año." : "Escolhe o tamanho, adiciona uma capa e uma fotografia para cada mês do ano."} detail={es ? "Crea un calendario familiar personalizado con una fotografía para cada mes y una portada a tu elección, en tamaño A4 o A3." : undefined} controls={controls} preview={preview} es={es} studio={studio} catalogTitle={es ? "Calendarios disponibles" : "Calendários disponíveis"} action={catalogAction(studio, cart, es, photos, {}, "/calendars", { printFileAt })} 
+   
+internalLinks={
+  <p>
+    {es ? (
+      <>
+        Descubre también nuestros{" "}
+        <Link href="/magnets" className="font-bold text-[#ee5264] underline underline-offset-4">
+          imanes de fotos para nevera
+        </Link>
+        {" "}y nuestras{" "}
+        <Link href="/templates" className="font-bold text-[#ee5264] underline underline-offset-4">
+          tarjetas de cumpleaños personalizadas
+        </Link>
+        .
+      </>
+    ) : (
+      <>
+        Descobre também os nossos{" "}
+        <Link href="/magnets" className="font-bold text-[#ee5264] underline underline-offset-4">
+          ímanes de fotos para frigorífico
+        </Link>
+        {" "}e os nossos{" "}
+        <Link href="/templates" className="font-bold text-[#ee5264] underline underline-offset-4">
+          cartões de aniversário personalizados
+        </Link>
+        .
+      </>
+    )}
+  </p>
+}
+        
+           
+           />;
 }
 
 // ── Wall Art (Gelato poster with hanger) ─────────────────────────────────────
@@ -1015,5 +1048,37 @@ export function MugStudio() {
       <p className="mt-7 text-center text-xs font-bold text-[#737b90]">{es ? "Taza de cerámica · Una imagen independiente en cada lado" : "Caneca de cerâmica · Uma imagem independente em cada lado"}</p>
     </div>
   );
-  return <StudioShell eyebrow={es ? "TAZAS PERSONALIZADAS" : "CANECAS PERSONALIZADAS"} title={es ? "Empieza cada mañana con tus mejores recuerdos" : "Começa cada manhã com as tuas melhores memórias"} body={es ? "Compra online tazas personalizadas de cerámica con asa e interior de color. Elige el tamaño y el color, y añade una imagen frontal y otra trasera." : "Caneca de cerâmica com asa e interior de cor. Escolhe o tamanho e a cor, e adiciona uma imagem frontal e outra traseira."} detail={es ? "Compra tazas personalizadas online: elige el tamaño, el color del asa y del interior, y añade una imagen en la parte frontal y otra en la trasera." : undefined} controls={controls} preview={preview} es={es} studio={studio} catalogTitle={es ? "Más tazas" : "Mais canecas"} action={catalogAction(studio, cart, es, photos, adminColors ? {} : { color: MUG_COLORS[color].es }, "/mugs", { printFile: facePrintFile, zoom: Math.max(mugCrops.front.zoom, mugCrops.back.zoom), hint: backHint, selection: { crop: mugCrops.front, mugCrops } })} />;
+  return <StudioShell eyebrow={es ? "TAZAS PERSONALIZADAS" : "CANECAS PERSONALIZADAS"} title={es ? "Empieza cada mañana con tus mejores recuerdos" : "Começa cada manhã com as tuas melhores memórias"} body={es ? "Compra online tazas personalizadas de cerámica con asa e interior de color. Elige el tamaño y el color, y añade una imagen frontal y otra trasera." : "Caneca de cerâmica com asa e interior de cor. Escolhe o tamanho e a cor, e adiciona uma imagem frontal e outra traseira."} detail={es ? "Compra tazas personalizadas online: elige el tamaño, el color del asa y del interior, y añade una imagen en la parte frontal y otra en la trasera." : undefined} controls={controls} preview={preview} es={es} studio={studio} catalogTitle={es ? "Más tazas" : "Mais canecas"} action={catalogAction(studio, cart, es, photos, adminColors ? {} : { color: MUG_COLORS[color].es }, "/mugs", { printFile: facePrintFile, zoom: Math.max(mugCrops.front.zoom, mugCrops.back.zoom), hint: backHint, selection: { crop: mugCrops.front, mugCrops } })} 
+           
+internalLinks={
+  <p>
+    {es ? (
+      <>
+        También puedes{" "}
+        <Link href="/calendars" className="font-bold text-[#ee5264] underline underline-offset-4">
+          hacer tu propio calendario
+        </Link>
+        {" "}o crear una{" "}
+        <Link href="/templates" className="font-bold text-[#ee5264] underline underline-offset-4">
+          tarjeta de cumpleaños para amiga
+        </Link>
+        .
+      </>
+    ) : (
+      <>
+        Também podes{" "}
+        <Link href="/calendars" className="font-bold text-[#ee5264] underline underline-offset-4">
+          criar o teu próprio calendário
+        </Link>
+        {" "}ou criar um{" "}
+        <Link href="/templates" className="font-bold text-[#ee5264] underline underline-offset-4">
+          cartão de aniversário para uma amiga
+        </Link>
+        .
+      </>
+    )}
+  </p>
+}
+
+           />;
 }
