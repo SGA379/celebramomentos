@@ -385,7 +385,37 @@ function catalogPriceChip(studio: StudioCatalog, es: boolean) {
   return studio.priceCents === null ? "—" : formatCents(studio.priceCents);
 }
 
-function StudioShell({ eyebrow, title, body, detail, controls, preview, es, studio, catalogTitle, action: givenAction, sizeLabel, variantName, hideOption }: { eyebrow: string; title: string; body: string; detail?: string; controls: React.ReactNode; preview: React.ReactNode; es: boolean; studio: StudioCatalog; catalogTitle: string; action?: StudioAction; sizeLabel?: string; variantName?: VariantName; hideOption?: OptionFilter }) {
+function StudioShell({
+  eyebrow,
+  title,
+  body,
+  detail,
+  controls,
+  preview,
+  es,
+  studio,
+  catalogTitle,
+  action: givenAction,
+  sizeLabel,
+  variantName,
+  hideOption,
+  internalLinks,
+}: {
+  eyebrow: string;
+  title: string;
+  body: string;
+  detail?: string;
+  controls: React.ReactNode;
+  preview: React.ReactNode;
+  es: boolean;
+  studio: StudioCatalog;
+  catalogTitle: string;
+  action?: StudioAction;
+  sizeLabel?: string;
+  variantName?: VariantName;
+  hideOption?: OptionFilter;
+  internalLinks?: React.ReactNode;
+}) { eyebrow: string; title: string; body: string; detail?: string; controls: React.ReactNode; preview: React.ReactNode; es: boolean; studio: StudioCatalog; catalogTitle: string; action?: StudioAction; sizeLabel?: string; variantName?: VariantName; hideOption?: OptionFilter }) {
   // Same rule as the print-file check on the server (lib/print-quality.ts): a photo far too small cannot be
   // ordered; a small one can, once the customer confirms they accept a less sharp print — the order is
   // then sent to the print shop automatically.
@@ -413,7 +443,15 @@ function StudioShell({ eyebrow, title, body, detail, controls, preview, es, stud
   const qualityConfirm = check && !givenAction?.hint && !unavailableHint ? <p role="status" className={`mb-4 rounded-2xl border p-3.5 text-xs leading-5 ${check.level === "too_small" ? "border-[#f3c6c2] bg-[#fff0e8] text-[#a23a49]" : "border-[#f1d9a8] bg-[#fff8ea] text-[#6b4a00]"}`}>
     <b>{es ? `${whichPhoto(check.index)} tiene poca resolución (${check.size.width} × ${check.size.height} px)` : `${whichPhoto(check.index)} tem pouca resolução (${check.size.width} × ${check.size.height} px)`}{check.level === "too_small" ? (es ? " y puede imprimirse pixelada." : " e pode ficar pixelizada.") : (es ? ": se imprimirá algo menos nítida que en la vista previa." : ": ficará um pouco menos nítida do que na pré-visualização.")}</b> {es ? `Puedes continuar igualmente. Para el mejor resultado, sube una foto de al menos ${check.minimum.width} × ${check.minimum.height} px${zoomed ? " o reduce el zoom" : ""}.` : `Podes continuar na mesma. Para o melhor resultado, carrega uma foto de pelo menos ${check.minimum.width} × ${check.minimum.height} px${zoomed ? " ou reduz o zoom" : ""}.`}
   </p> : null;
-  return <><SiteHeader /><main className="bg-[#fffaf5] py-12 md:py-20"><div className="container"><PageIntro eyebrow={eyebrow} title={title} body={body} detail={detail} /><div className="mt-10 grid gap-7 lg:grid-cols-[.78fr_1.22fr] lg:items-start"><section className="order-2 rounded-[24px] border border-[#eadfd8] bg-white p-5 sm:p-7 lg:order-1"><div className="flex items-center justify-between border-b border-[#eadfd8] pb-5"><div><p className="text-[10px] font-black uppercase tracking-[.16em] text-[#ee5264]">{es ? "TUS OPCIONES" : "AS TUAS OPÇÕES"}</p><h2 className="mt-1 text-lg font-black">{es ? "Hazlo a tu manera" : "Faz à tua maneira"}</h2></div><span className="rounded-full bg-[#fff0e8] px-3 py-1.5 text-xs font-black text-[#ee5264]">{catalogPriceChip(studio, es)}</span></div><CatalogControls studio={studio} es={es} sizeLabel={sizeLabel} variantName={variantName} hideOption={hideOption} />{studio.selected && controls}<div className="mt-7 border-t border-[#eadfd8] pt-5">{action ? <>{qualityConfirm}<LoadingButton onClick={() => action.onClick()} loading={action.busy} disabled={action.disabled} loadingLabel={action.label} errorMessage={es ? "No se pudo añadir el producto a la cesta. Inténtalo de nuevo." : "Não foi possível adicionar o produto ao carrinho. Tenta novamente."} className="focus-ring flex w-full items-center justify-center gap-2 rounded-full bg-[#ee5264] px-5 py-3.5 text-sm font-black text-white transition hover:bg-[#d83d54] disabled:cursor-not-allowed disabled:opacity-60">{action.label} <Icon name="arrow" size={16} /></LoadingButton>{action.hint && <p className="mt-3 text-center text-[11px] font-bold text-[#9297a4]">{action.hint}</p>}</> : <button type="button" disabled className="flex w-full cursor-not-allowed items-center justify-center gap-2 rounded-full bg-[#ee5264] px-5 py-3.5 text-sm font-black text-white opacity-50">{es ? "Añadir a la cesta" : "Adicionar ao carrinho"}</button>}</div></section><section className="order-1 rounded-[26px] bg-[#f5ece5] p-4 sm:p-8 lg:sticky lg:top-28 lg:order-2"><div className="mb-5 flex items-center justify-between"><span className="text-[10px] uppercase tracking-[.18em] text-[#7b7180]">{es ? "VISTA PREVIA" : "PRÉ-VISUALIZAÇÃO"}</span><span className="flex items-center gap-1.5 text-[11px] font-bold text-[#59627b]"><Icon name="check" size={13} /> {es ? "Se actualiza al instante" : "Atualiza de imediato"}</span></div><div data-studio-preview>{preview}</div></section></div><div className="mt-8 text-center"><Link href="/#categories" className="text-xs font-black text-[#737b90] underline underline-offset-4 hover:text-[#ee5264]">← {es ? "Volver a todos los productos" : "Voltar a todos os produtos"}</Link></div></div></main>{studio.catalog.products.length > 1 && <PublishedProducts catalog={studio.catalog} title={catalogTitle} es={es} selectedId={studio.selected?.id} onSelect={(product) => studio.select(product)} />}<SiteFooter />{action?.authPrompt && <AuthRequiredModal returnTo={action.returnTo} onClose={action.onCloseAuth} isPortuguese={!es} />}</>;
+  return <><SiteHeader /><main className="bg-[#fffaf5] py-12 md:py-20"><div className="container"><PageIntro eyebrow={eyebrow} title={title} body={body} detail={detail} /> 
+    {internalLinks && (
+  <div className="mt-4 text-center text-sm leading-6 text-[#68718a]">
+    {internalLinks}
+  </div>
+)}
+    <div className="mt-10 grid gap-7 lg:grid-cols-[.78fr_1.22fr] lg:items-start"><section className="order-2 rounded-[24px] border border-[#eadfd8] bg-white p-5 sm:p-7 lg:order-1">
+      <div className="flex items-center justify-between border-b border-[#eadfd8] pb-5"><div><p className="text-[10px] font-black uppercase tracking-[.16em] text-[#ee5264]">{es ? "TUS OPCIONES" : "AS TUAS OPÇÕES"}</p>
+        <h2 className="mt-1 text-lg font-black">{es ? "Hazlo a tu manera" : "Faz à tua maneira"}</h2></div><span className="rounded-full bg-[#fff0e8] px-3 py-1.5 text-xs font-black text-[#ee5264]">{catalogPriceChip(studio, es)}</span></div><CatalogControls studio={studio} es={es} sizeLabel={sizeLabel} variantName={variantName} hideOption={hideOption} />{studio.selected && controls}<div className="mt-7 border-t border-[#eadfd8] pt-5">{action ? <>{qualityConfirm}<LoadingButton onClick={() => action.onClick()} loading={action.busy} disabled={action.disabled} loadingLabel={action.label} errorMessage={es ? "No se pudo añadir el producto a la cesta. Inténtalo de nuevo." : "Não foi possível adicionar o produto ao carrinho. Tenta novamente."} className="focus-ring flex w-full items-center justify-center gap-2 rounded-full bg-[#ee5264] px-5 py-3.5 text-sm font-black text-white transition hover:bg-[#d83d54] disabled:cursor-not-allowed disabled:opacity-60">{action.label} <Icon name="arrow" size={16} /></LoadingButton>{action.hint && <p className="mt-3 text-center text-[11px] font-bold text-[#9297a4]">{action.hint}</p>}</> : <button type="button" disabled className="flex w-full cursor-not-allowed items-center justify-center gap-2 rounded-full bg-[#ee5264] px-5 py-3.5 text-sm font-black text-white opacity-50">{es ? "Añadir a la cesta" : "Adicionar ao carrinho"}</button>}</div></section><section className="order-1 rounded-[26px] bg-[#f5ece5] p-4 sm:p-8 lg:sticky lg:top-28 lg:order-2"><div className="mb-5 flex items-center justify-between"><span className="text-[10px] uppercase tracking-[.18em] text-[#7b7180]">{es ? "VISTA PREVIA" : "PRÉ-VISUALIZAÇÃO"}</span><span className="flex items-center gap-1.5 text-[11px] font-bold text-[#59627b]"><Icon name="check" size={13} /> {es ? "Se actualiza al instante" : "Atualiza de imediato"}</span></div><div data-studio-preview>{preview}</div></section></div><div className="mt-8 text-center"><Link href="/#categories" className="text-xs font-black text-[#737b90] underline underline-offset-4 hover:text-[#ee5264]">← {es ? "Volver a todos los productos" : "Voltar a todos os produtos"}</Link></div></div></main>{studio.catalog.products.length > 1 && <PublishedProducts catalog={studio.catalog} title={catalogTitle} es={es} selectedId={studio.selected?.id} onSelect={(product) => studio.select(product)} />}<SiteFooter />{action?.authPrompt && <AuthRequiredModal returnTo={action.returnTo} onClose={action.onCloseAuth} isPortuguese={!es} />}</>;
 }
 
 // Restores a cart line opened with ?edit=<id>.
@@ -558,7 +596,39 @@ export function MagnetsStudio() {
       <p className="mt-5 text-center text-[11px] font-black text-[#737b90]">{es ? "Imán rectangular · 7,6 × 5,1 cm" : "Íman retangular · 7,6 × 5,1 cm"}</p>
     </div>
   );
-  return <StudioShell eyebrow={es ? "IMANES PERSONALIZADOS" : "ÍMANES PERSONALIZADOS"} title={es ? "Recuerdos que siempre tienes a la vista" : "Memórias sempre à vista"} body={es ? "Imanes de fotos para nevera de 7,6 × 5,1 cm. Elige cuántos quieres y sube una foto para cada uno." : "Ímanes retangulares de 7,6 × 5,1 cm. Escolhe quantos queres e carrega uma foto para cada um."} detail={es ? "Crea imanes de fotos para nevera con tus mejores recuerdos y elige cuántos quieres: 1, 3, 5 o 10 imanes." : undefined} controls={controls} preview={preview} es={es} studio={studio} catalogTitle={es ? "Más imanes" : "Mais ímanes"} sizeLabel={es ? "Cantidad de imanes" : "Quantidade de ímanes"} variantName={(variant) => (variant.photoCount ? `${variant.photoCount} ${variant.photoCount === 1 ? (es ? "imán" : "íman") : (es ? "imanes" : "ímanes")}` : variant.name)} action={catalogAction(studio, cart, es, photos.slice(0, count), {}, "/magnets")} />;
+  return <StudioShell eyebrow={es ? "IMANES PERSONALIZADOS" : "ÍMANES PERSONALIZADOS"} title={es ? "Recuerdos que siempre tienes a la vista" : "Memórias sempre à vista"} body={es ? "Imanes de fotos para nevera de 7,6 × 5,1 cm. Elige cuántos quieres y sube una foto para cada uno." : "Ímanes retangulares de 7,6 × 5,1 cm. Escolhe quantos queres e carrega uma foto para cada um."} detail={es ? "Crea imanes de fotos para nevera con tus mejores recuerdos y elige cuántos quieres: 1, 3, 5 o 10 imanes." : undefined} controls={controls} preview={preview} es={es} studio={studio} catalogTitle={es ? "Más imanes" : "Mais ímanes"} sizeLabel={es ? "Cantidad de imanes" : "Quantidade de ímanes"} variantName={(variant) => (variant.photoCount ? `${variant.photoCount} ${variant.photoCount === 1 ? (es ? "imán" : "íman") : (es ? "imanes" : "ímanes")}` : variant.name)} 
+action={catalogAction(studio, cart, es, photos.slice(0, count), {}, "/magnets")}
+internalLinks={
+  <p>
+    {es ? (
+      <>
+        Descubre también nuestra{" "}
+        <Link href="/phone-cases" className="font-bold text-[#ee5264] underline underline-offset-4">
+          carcasa personalizada con foto
+        </Link>
+        {" "}y{" "}
+        <Link href="/mugs" className="font-bold text-[#ee5264] underline underline-offset-4">
+          comprar tazas personalizadas online
+        </Link>
+        .
+      </>
+    ) : (
+      <>
+        Descobre também a nossa{" "}
+        <Link href="/phone-cases" className="font-bold text-[#ee5264] underline underline-offset-4">
+          capa de telemóvel personalizada com foto
+        </Link>
+        {" "}e podes{" "}
+        <Link href="/mugs" className="font-bold text-[#ee5264] underline underline-offset-4">
+          comprar canecas personalizadas online
+        </Link>
+        .
+      </>
+    )}
+  </p>
+}
+/>;
+
 }
 
 // ── Phone cases (Printeers) ──────────────────────────────────────
