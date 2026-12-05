@@ -115,8 +115,28 @@ export default function TemplatesPage() {
         <div className="container">
           <PageIntro eyebrow={copy.eyebrow} title={copy.title} body={copy.body} detail={copy.detail} />
 
-          {/* 3 Visual Card Type Selectors */}
-          <div className="mx-auto mt-12 grid max-w-[900px] gap-5 sm:grid-cols-3">
+<p className="mx-auto mt-3 max-w-3xl text-center text-sm text-[#68718a]">
+  {es ? (
+    <>
+      Descubre nuestro{" "}
+      <Link href="/calendars" className="font-bold text-[#ee5264] underline underline-offset-4">
+        calendario familiar personalizado
+      </Link>
+      .
+    </>
+  ) : (
+    <>
+      Descobre o nosso{" "}
+      <Link href="/calendars" className="font-bold text-[#ee5264] underline underline-offset-4">
+        calendário familiar personalizado
+      </Link>
+      .
+    </>
+  )}
+</p>
+
+{/* 3 Visual Card Type Selectors */}
+<div className="mx-auto mt-12 grid max-w-[900px] gap-5 sm:grid-cols-3">
             {cardTypes.map((type) => (
               <button
                 key={type.id}
@@ -145,6 +165,32 @@ export default function TemplatesPage() {
               </button>
             ))}
           </div>
+
+          <p className="mx-auto mt-6 max-w-3xl text-center text-sm text-[#68718a]">
+  {es ? (
+    <>
+      También puedes crear{" "}
+      <Link
+        href="/magnets"
+        className="font-bold text-[#ee5264] underline underline-offset-4"
+      >
+        imanes de fotos para nevera
+      </Link>
+      {" "}con tus recuerdos favoritos.
+    </>
+  ) : (
+    <>
+      Também podes criar{" "}
+      <Link
+        href="/magnets"
+        className="font-bold text-[#ee5264] underline underline-offset-4"
+      >
+        ímanes de fotos para frigorífico
+      </Link>
+      {" "}com as tuas melhores recordações.
+    </>
+  )}
+</p>
 
           {/* Templates Grid */}
           {loadingCatalog ? <ProductGridSkeleton className="mx-auto mt-10 grid max-w-[1180px] gap-5 md:grid-cols-2 lg:grid-cols-3" label={es ? "Cargando diseños…" : "A carregar designs…"} /> : <section className="mx-auto mt-10 grid max-w-[1180px] gap-5 md:grid-cols-2 lg:grid-cols-3" aria-label={copy.eyebrow}>
