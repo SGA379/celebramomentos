@@ -8,6 +8,8 @@ import Home from "./home-client";
 export const revalidate = 300;
 
 export const metadata: Metadata = {
+  title: "Regalos Personalizados con Fotos | Celebra Momentos",
+  description: "Crea regalos personalizados con tus fotos: tarjetas de cumpleaños, calendarios, tazas, imanes y fundas. Envío gratis desde 35 € a España y Portugal.",
   alternates: {
     canonical: "https://www.celebra-momentos.com/",
   },

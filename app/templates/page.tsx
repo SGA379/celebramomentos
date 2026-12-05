@@ -45,14 +45,14 @@ export default function TemplatesPage() {
   const copy = es
     ? {
         eyebrow: "TARJETAS PERSONALIZADAS",
-        title: "Elige tu tipo de tarjeta",
+        title: "Tarjetas Personalizadas de Cumpleaños y Aniversario",
         body: "Tarjetas de cumpleaños y aniversario personalizadas en tres estilos: Tradicional, Collage y Magazine. Elige el que más te guste.",
         detail: "¿Buscas una tarjeta de cumpleaños para amiga o una tarjeta de aniversario personalizada? Elige un estilo, añade tus fotos y escribe tu mensaje.",
         customize: "Empezar a personalizar",
       }
     : {
         eyebrow: "CARTÕES PERSONALIZADOS",
-        title: "Escolhe o teu tipo de cartão",
+        title: "Cartões Personalizados para Aniversários e Datas Especiais",
         body: "Três estilos únicos para contar a tua história. Escolhe o que mais gostas.",
         detail: undefined,
         customize: "Começar a personalizar",
