@@ -4,6 +4,8 @@ import { useEffect, useRef, useState } from "react";
 import { AdminPageHeader, AdminShell } from "@/components/admin";
 import { Icon } from "@/components/icons";
 import { Toast } from "@/components/site";
+import { uploadErrorMessage, uploadFile } from "@/lib/upload-client";
+import { uploadProblem } from "@/lib/upload-rules";
 import { LoadingButton } from "@/components/loading-button";
 
 type Template = { id: string; slug: string; name: string; type: string; description: string | null; imageCount: number; priceCents: number; active: boolean; metadata?: { eyebrow?: string; layoutId?: string } | null; images?: { id: string; asset: { url: string | null } }[] };
@@ -24,13 +26,11 @@ export default function AdminTemplatesPage() {
   const uploadImage = async (file: File) => {
     const item = pickFor.current;
     if (!item) return;
-    if (file.size > 10 * 1024 * 1024) { setToast("That image is larger than 10 MB"); return; }
+    const problem = uploadProblem(file, "TEMPLATE_IMAGE");
+    if (problem) { setToast(`Unable to use this file: ${problem}`); return; }
     setBusyImage(item.id);
     try {
-      const form = new FormData(); form.append("file", file); form.append("kind", "TEMPLATE_IMAGE");
-      const uploaded = await fetch("/api/uploads", { method: "POST", body: form });
-      const asset = (await uploaded.json()).asset;
-      if (!uploaded.ok || !asset?.id) throw new Error(asset?.error || "Unable to upload the image");
+      const asset = await uploadFile(file, { kind: "TEMPLATE_IMAGE", onStatus: (status) => { if (status.retrying) setToast(`Connection problem, retrying the upload (${status.attempt}/${status.attempts})…`); } }).catch((reason) => { throw new Error(`Unable to upload the image: ${uploadErrorMessage(reason)}`); });
       const response = await fetch("/api/admin/templates/images", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ templateId: item.id, assetId: asset.id, alt: item.name }) });
       if (!response.ok) throw new Error((await response.json()).error || "Unable to save the image");
       await load();

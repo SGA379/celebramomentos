@@ -6,8 +6,12 @@ import { AdminModal, ProviderBadges, Thumb, clickableRow, stopRowClick } from "@
 import { Icon } from "@/components/icons";
 import { BrandLoader } from "@/components/loading";
 import { Price, Spinner, StatusBadge, Toast } from "@/components/site";
+import { uploadErrorMessage, uploadFile } from "@/lib/upload-client";
+import { uploadProblem } from "@/lib/upload-rules";
 import { APPROVED_PHONE_CASES, type ApprovedPhoneCase } from "@/lib/pod/printeers/approved";
 import { CARD_TEMPLATE_SLUGS, DEFAULT_CARD_TEMPLATE, DEFAULT_POD_PROVIDER, MAX_PRODUCT_PHOTOS, POD_PROVIDERS, POD_PROVIDER_LABELS, PRICE_IN_TEXT, PRODUCT_KIND_INFO, PRODUCT_KINDS, isPodProvider, productPrintFile, variantAttributes, type CardTemplateSlug, type PodProvider, type ProductKind } from "@/lib/products";
+
+type ImageUpload = { state: "uploading" | "done" | "error"; message?: string };
 
 type ApiProduct = {
   id: string; slug: string; name: string; kind: ProductKind; description: string | null; basePriceCents: number; active: boolean; featured: boolean;
@@ -62,6 +66,8 @@ export default function AdminProductsPage() {
   const [loadError, setLoadError] = useState("");
   const [actionId, setActionId] = useState<string | null>(null);
   const [imageFile, setImageFile] = useState<File | null>(null);
+  const [imageUpload, setImageUpload] = useState<ImageUpload | null>(null);
+  const [savingLabel, setSavingLabel] = useState("Saving…");
   const [toast, setToast] = useState("");
   // The product whose details are open (read from the list, so it shows the latest after a change).
   const [viewingId, setViewingId] = useState<string | null>(null);
@@ -84,7 +90,7 @@ export default function AdminProductsPage() {
   }, [filter]);
   useEffect(() => { void load(); }, [load]);
 
-  const openNew = () => { setDraft(emptyDraft(filter === "ALL" ? "POSTCARD" : filter)); setEditingId(null); setImageFile(null); setPanelOpen(true); };
+  const openNew = () => { setDraft(emptyDraft(filter === "ALL" ? "POSTCARD" : filter)); setEditingId(null); setImageFile(null); imageRef.current = null; setImageUpload(null); setPanelOpen(true); };
   const openEdit = (product: ApiProduct) => {
     setDraft({
       name: product.name, kind: product.kind, description: product.description || "", price: (product.basePriceCents / 100).toFixed(2), featured: product.featured, active: product.active,
@@ -97,9 +103,23 @@ export default function AdminProductsPage() {
       options: product.options.map((option) => ({ name: option.name, choices: (option.config?.choices || []).join(", "), required: option.required })),
       printeers: { test: product.metadata?.printeers?.test || "", live: product.metadata?.printeers?.live || "" },
     });
-    setEditingId(product.id); setImageFile(null); setPanelOpen(true);
+    setEditingId(product.id); setImageFile(null); imageRef.current = null; setImageUpload(null); setPanelOpen(true);
   };
-  const uploadImage = async (file: File) => { const form = new FormData(); form.append("file", file); form.append("kind", "PRODUCT_IMAGE"); const response = await fetch("/api/uploads", { method: "POST", body: form }); const body = await response.json(); if (!response.ok) throw new Error(body.error || "Unable to upload product image"); return body.asset as { id: string; url: string }; };
+  // The image starts uploading as soon as it is chosen (straight to Cloudinary, retried if the connection drops);
+  // Save waits for that same upload instead of sending the file again.
+  const imageRef = useRef<File | null>(null);
+  const startImageUpload = (file: File) => {
+    const problem = uploadProblem(file, "PRODUCT_IMAGE");
+    if (problem) { setImageUpload({ state: "error", message: problem }); return false; }
+    imageRef.current = file;
+    setImageFile(file);
+    setImageUpload({ state: "uploading" });
+    const current = () => imageRef.current === file;
+    uploadFile(file, { kind: "PRODUCT_IMAGE", onStatus: (status) => { if (status.retrying && current()) setImageUpload({ state: "uploading", message: `Connection problem, retrying (${status.attempt}/${status.attempts})…` }); } })
+      .then(() => { if (current()) setImageUpload({ state: "done" }); })
+      .catch((reason) => { if (current()) setImageUpload({ state: "error", message: uploadErrorMessage(reason) }); });
+    return true;
+  };
 
   const validate = () => {
     if (draft.name.trim().length < 2) return "Add a product name (at least 2 characters)";
@@ -120,6 +140,19 @@ export default function AdminProductsPage() {
     if (problem) { setToast(problem); return; }
     setSaving(true);
     try {
+      // Upload first: if the image fails nothing is saved, so the form can simply be saved again.
+      let imageAssetId: string | undefined;
+      if (imageFile) {
+        setSavingLabel("Uploading image…");
+        try {
+          imageAssetId = (await uploadFile(imageFile, { kind: "PRODUCT_IMAGE", onStatus: (status) => status.retrying && setSavingLabel(`Retrying upload (${status.attempt}/${status.attempts})…`) })).id;
+        } catch (reason) {
+          setImageUpload({ state: "error", message: uploadErrorMessage(reason) });
+          setToast(`The image was not uploaded, so nothing was saved: ${uploadErrorMessage(reason)}`);
+          return;
+        }
+      }
+      setSavingLabel("Saving…");
       const isCard = draft.kind === "POSTCARD";
       const payload = {
         name: draft.name.trim(),
@@ -131,25 +164,18 @@ export default function AdminProductsPage() {
         metadata: isCard ? { templateSlug: draft.templateSlug, provider: draft.provider } : { photoCount: draft.photoCount, provider: draft.kind === "PHONE_CASE" ? "PRINTEERS" : draft.provider, ...(draft.kind === "PHONE_CASE" ? { printeers: { test: draft.printeers.test || null, live: draft.printeers.live || null } } : {}), printFile: draft.printWidth.trim() && draft.printHeight.trim() ? { width: Number(draft.printWidth), height: Number(draft.printHeight), ...(draft.transparentPng ? { transparentPng: true } : {}) } : null },
         variants: isCard ? [] : draft.variants.map((variant) => ({ ...(variant.id ? { id: variant.id } : {}), name: variant.name.trim(), priceCents: toCents(variant.price), photoCount: variant.photoCount.trim() ? Math.round(Number(variant.photoCount)) : null, podSku: variant.podSku.trim() || null, provider: variant.provider || null })),
         options: isCard ? [] : draft.options.map((option) => ({ name: option.name.trim(), choices: option.choices.split(",").map((choice) => choice.trim()).filter(Boolean), required: option.required })),
+        ...(imageAssetId ? { imageAssetId } : {}),
       };
       const response = await fetch(editingId ? `/api/admin/products?id=${encodeURIComponent(editingId)}` : "/api/admin/products", { method: editingId ? "PATCH" : "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(editingId ? payload : { ...payload, slug: `${slugify(draft.name)}-${Date.now()}` }) });
       const body = await response.json();
       if (!response.ok) throw new Error(body.error || "Unable to save product");
 
-      let imageWarning = "";
-      if (imageFile && body.product?.id) {
-        try {
-          const image = await uploadImage(imageFile);
-          const imageResponse = await fetch(`/api/admin/products?id=${encodeURIComponent(body.product.id)}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ imageAssetId: image.id }) });
-          const imageBody = await imageResponse.json();
-          if (!imageResponse.ok) throw new Error(imageBody.error || "Unable to attach product image");
-        } catch (reason) {
-          imageWarning = reason instanceof Error ? reason.message : "Unable to save product image";
-        }
-      }
+      setImageFile(null);
+      imageRef.current = null;
+      setImageUpload(null);
       await load();
       setPanelOpen(false);
-      setToast(imageWarning ? `Product saved, but image was not uploaded: ${imageWarning}` : editingId ? "Product updated — the storefront now shows the changes" : `Product published in ${PRODUCT_KIND_INFO[draft.kind].admin}`);
+      setToast(editingId ? "Product updated — the storefront now shows the changes" : `Product published in ${PRODUCT_KIND_INFO[draft.kind].admin}`);
     } catch (reason) {
       setToast(reason instanceof Error ? reason.message : "Unable to save product");
     } finally { setSaving(false); }
@@ -170,7 +196,7 @@ export default function AdminProductsPage() {
     {viewing && <AdminModal eyebrow={`PRODUCT · ${PRODUCT_KIND_INFO[viewing.kind].admin.toUpperCase()}`} title={viewing.name} subtitle={<>{viewing.slug}</>} onClose={() => setViewingId(null)}>
       <ProductDetails product={viewing} busy={actionId === viewing.id} onEdit={() => { setViewingId(null); openEdit(viewing); }} onDelete={() => void remove(viewing)} />
     </AdminModal>}
-    {panelOpen && <ProductPanel draft={draft} editing={Boolean(editingId)} saving={saving} onChange={setDraft} onImageFile={setImageFile} onClose={() => setPanelOpen(false)} onSave={() => void save()} />}{toast && <Toast message={toast} onClose={() => setToast("")} />}</AdminShell>;
+    {panelOpen && <ProductPanel draft={draft} editing={Boolean(editingId)} saving={saving} savingLabel={savingLabel} imageUpload={imageUpload} onChange={setDraft} onImageFile={startImageUpload} onRetryImage={() => imageFile && startImageUpload(imageFile)} onClose={() => setPanelOpen(false)} onSave={() => void save()} />}{toast && <Toast message={toast} onClose={() => setToast("")} />}</AdminShell>;
 }
 
 // Everything about a product in one view: images, prices and sizes, the customer's options and where its
@@ -234,9 +260,9 @@ function ProductDetails({ product, busy, onEdit, onDelete }: { product: ApiProdu
   </div>;
 }
 
-function ProductPanel({ draft, editing, saving, onChange, onImageFile, onClose, onSave }: { draft: Draft; editing: boolean; saving: boolean; onChange: (draft: Draft) => void; onImageFile: (file: File | null) => void; onClose: () => void; onSave: () => void }) {
+function ProductPanel({ draft, editing, saving, savingLabel, imageUpload, onChange, onImageFile, onRetryImage, onClose, onSave }: { draft: Draft; editing: boolean; saving: boolean; savingLabel: string; imageUpload: ImageUpload | null; onChange: (draft: Draft) => void; onImageFile: (file: File) => boolean; onRetryImage: () => void; onClose: () => void; onSave: () => void }) {
   const fileRef = useRef<HTMLInputElement>(null);
-  const choose = (event: ChangeEvent<HTMLInputElement>) => { const file = event.target.files?.[0]; if (!file) return; onImageFile(file); const reader = new FileReader(); reader.onload = () => onChange({ ...draft, image: String(reader.result) }); reader.readAsDataURL(file); };
+  const choose = (event: ChangeEvent<HTMLInputElement>) => { const file = event.target.files?.[0]; event.target.value = ""; if (!file || !onImageFile(file)) return; const reader = new FileReader(); reader.onload = () => onChange({ ...draft, image: String(reader.result) }); reader.readAsDataURL(file); };
   const isCard = draft.kind === "POSTCARD";
   const setVariant = (index: number, changes: Partial<VariantDraft>) => onChange({ ...draft, variants: draft.variants.map((variant, current) => current === index ? { ...variant, ...changes } : variant) });
   const setOption = (index: number, changes: Partial<OptionDraft>) => onChange({ ...draft, options: draft.options.map((option, current) => current === index ? { ...option, ...changes } : option) });
@@ -254,8 +280,9 @@ function ProductPanel({ draft, editing, saving, onChange, onImageFile, onClose, 
       <div className="mt-4 rounded-2xl border border-[#e4e7ee] p-4"><div className="flex items-center justify-between"><p className="text-sm font-black">Customization options</p><button type="button" onClick={() => onChange({ ...draft, options: [...draft.options, { name: "", choices: "", required: true }] })} className="text-xs font-black text-[#ee5264]">+ Add option</button></div><p className="mt-1 text-[11px] text-[#9297a4]">Optional, e.g. Color: White, Black. Shown next to the product&apos;s own studio options.</p>{draft.options.map((option, index) => <div key={index} className="mt-3 rounded-xl bg-[#fafbfc] p-3"><div className="flex items-center gap-2"><input value={option.name} onChange={(event) => setOption(index, { name: event.target.value })} placeholder="Option name" className="field !mt-0" aria-label="Option name" /><button type="button" onClick={() => onChange({ ...draft, options: draft.options.filter((_, current) => current !== index) })} className="text-xs font-black text-[#c94758]" aria-label="Remove option">✕</button></div><textarea value={option.choices} onChange={(event) => setOption(index, { choices: event.target.value })} placeholder="Choices, separated by commas" rows={option.choices.length > 120 ? 4 : 1} className="field mt-2 resize-y" aria-label="Option choices" /><span className="mt-1 block text-[11px] font-bold text-[#9297a4]">{option.choices.split(",").filter((choice) => choice.trim()).length} choices</span><label className="mt-2 flex items-center gap-2 text-xs font-bold"><input type="checkbox" checked={option.required} onChange={(event) => setOption(index, { required: event.target.checked })} className="accent-[#ee5264]" /> Required</label></div>)}</div>
     </>}
     <button type="button" onClick={() => fileRef.current?.click()} className="mt-4 flex w-full items-center gap-3 rounded-2xl border border-dashed border-[#e7a59c] p-3 text-left"><span className="flex h-12 w-12 shrink-0 items-center justify-center overflow-hidden rounded-xl bg-[#fff0e8] text-[#ee5264]">{draft.image ? <img src={draft.image} alt="" className="h-full w-full object-cover" /> : "＋"}</span><span><span className="block text-sm font-black">{draft.image ? "Change image" : "Upload image"}</span><span className="block text-xs text-[#7c8191]">JPG, PNG or WebP · max 10 MB</span></span></button><input ref={fileRef} onChange={choose} type="file" accept="image/png,image/jpeg,image/webp" className="hidden" />
+    {imageUpload && <p role={imageUpload.state === "error" ? "alert" : "status"} className={`mt-2 flex flex-wrap items-center gap-2 text-xs font-bold ${imageUpload.state === "error" ? "text-[#c94758]" : imageUpload.state === "done" ? "text-[#24714b]" : "text-[#737b90]"}`}>{imageUpload.state === "uploading" && <Spinner size={12} />}{imageUpload.state === "uploading" ? imageUpload.message || "Uploading image…" : imageUpload.state === "done" ? "✓ Image uploaded — click Save to use it" : imageUpload.message}{imageUpload.state === "error" && draft.image && <button type="button" onClick={onRetryImage} className="rounded-full border border-[#f3c6c2] bg-white px-2.5 py-1 text-[11px] font-black text-[#c94758]">Retry upload</button>}</p>}
     <div className="mt-4 flex flex-wrap gap-5 text-sm font-black"><label className="flex items-center gap-2"><input type="checkbox" checked={draft.active} onChange={(event) => onChange({ ...draft, active: event.target.checked })} className="accent-[#ee5264]" /> Visible on the storefront</label><label className="flex items-center gap-2"><input type="checkbox" checked={draft.featured} onChange={(event) => onChange({ ...draft, featured: event.target.checked })} className="accent-[#ee5264]" /> Featured</label></div>
-    <button type="button" disabled={saving} onClick={onSave} className="mt-7 flex w-full items-center justify-center gap-2 rounded-full bg-[#ee5264] px-5 py-3.5 text-sm font-black text-white disabled:cursor-wait disabled:opacity-60">{saving ? <><Spinner size={15} />Saving…</> : "Save"}</button></section></div>;
+    <button type="button" disabled={saving} onClick={onSave} className="mt-7 flex w-full items-center justify-center gap-2 rounded-full bg-[#ee5264] px-5 py-3.5 text-sm font-black text-white disabled:cursor-wait disabled:opacity-60">{saving ? <><Spinner size={15} />{savingLabel}</> : "Save"}</button></section></div>;
 }
 
 type PrinteersGroup = { reference: string; name: string; private: boolean; price: number | null; suggestedRetailPrice: number | null; approved: ApprovedPhoneCase | null };

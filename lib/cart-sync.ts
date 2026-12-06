@@ -1,6 +1,7 @@
 "use client";
 
 import type { CartItem } from "./store";
+import { uploadDataUrl } from "./upload-client";
 
 type CartResponse = { items?: CartItem[]; item?: CartItem; error?: string };
 type CartMutation =
@@ -22,26 +23,6 @@ export function setCartSyncReady(customerId: string | null) {
 
 export function isCartSyncReady(customerId: string) {
   return readyOwner === customerId;
-}
-
-const uploadCache = new Map<string, Promise<string>>();
-
-async function uploadDataUrl(value: string, fileName: string) {
-  if (!value.startsWith("data:image/")) return value;
-  const cached = uploadCache.get(value);
-  if (cached) return cached;
-  const upload = (async () => {
-    const blob = await (await fetch(value)).blob();
-    const form = new FormData();
-    form.append("file", blob, fileName);
-    form.append("kind", "CUSTOMER_UPLOAD");
-    const response = await fetch("/api/uploads", { method: "POST", body: form });
-    const body = await response.json().catch(() => ({}));
-    if (!response.ok || !body.asset?.url) throw new Error(body.error || "No se pudo guardar una imagen");
-    return body.asset.url as string;
-  })();
-  uploadCache.set(value, upload);
-  return upload;
 }
 
 // Account carts must store upload references, not browser data URLs. This keeps

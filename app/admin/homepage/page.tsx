@@ -5,10 +5,9 @@ import { AdminPageHeader, AdminShell } from "@/components/admin";
 import { Icon } from "@/components/icons";
 import { BrandLoader } from "@/components/loading";
 import { Spinner, StatusBadge, Toast } from "@/components/site";
+import { uploadErrorMessage, uploadFile } from "@/lib/upload-client";
+import { uploadProblem } from "@/lib/upload-rules";
 import { HOMEPAGE_IMAGE_SLOTS, HOMEPAGE_SECTIONS, type HomepageImageId, type HomepageImageSlot, type HomepageImages } from "@/lib/homepage-images";
-
-const MAX_BYTES = 10 * 1024 * 1024;
-const TYPES = ["image/jpeg", "image/png", "image/webp"];
 
 async function readJson(response: Response) {
   const body = await response.json().catch(() => ({}));
@@ -49,19 +48,17 @@ export default function AdminHomepageImagesPage() {
     const slot = pickerSlot.current;
     event.target.value = "";
     if (!file || !slot) return;
-    if (!TYPES.includes(file.type)) { setToast("Unable to use this file: choose a JPG, PNG or WebP image"); return; }
-    if (file.size > MAX_BYTES) { setToast("Unable to use this file: the image is larger than 10 MB"); return; }
+    const problem = uploadProblem(file, "BANNER");
+    if (problem) { setToast(`Unable to use this file: ${problem}`); return; }
     setBusy(slot.id);
     try {
-      const form = new FormData();
-      form.append("file", file);
-      form.append("kind", "BANNER");
-      const { asset } = await readJson(await fetch("/api/uploads", { method: "POST", body: form }));
+      // Straight to Cloudinary, retried if the connection drops (lib/upload-client.ts).
+      const asset = await uploadFile(file, { kind: "BANNER", onStatus: (status) => { if (status.retrying) setToast(`Connection problem, retrying the upload (${status.attempt}/${status.attempts})…`); } });
       const body = await readJson(await fetch("/api/admin/homepage-images", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ slot: slot.id, assetId: asset.id }) }));
       setImages(body.images);
       setToast(`“${slot.label}” image saved — the home page now shows it`);
     } catch (reason) {
-      setToast(`Unable to save the image: ${reason instanceof Error ? reason.message : "try again"}`);
+      setToast(`Unable to save the image: ${uploadErrorMessage(reason, "try again")}`);
     } finally {
       setBusy(null);
     }
