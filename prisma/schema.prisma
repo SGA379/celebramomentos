@@ -270,11 +270,15 @@ model Order {
   assets                OrderAsset[]
   discountUsages        DiscountUsage[]
   fulfillments          PodFulfillment[]
+  // Set when an admin archives the order: it only leaves the active admin Orders list. Nothing else
+  // about the order (payment, print orders, status) changes, and restoring clears it.
+  archivedAt            DateTime?
   createdAt             DateTime      @default(now())
   updatedAt             DateTime      @updatedAt
   @@index([status, createdAt])
   @@index([email])
   @@index([customerId])
+  @@index([archivedAt, createdAt])
 }
 
 model StripeEvent {

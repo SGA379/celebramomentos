@@ -10,11 +10,15 @@ export const dynamic = "force-dynamic";
 
 // Orders with their payment and print statuses. Print statuses not read from the print shop for a few
 // minutes are refreshed first, so the page shows the latest without any button.
-export async function GET() {
+// `?view=archived` lists the archived orders instead of the active ones (the default).
+export async function GET(request: NextRequest) {
   const { error } = await requireAdmin(["OWNER", "ADMIN", "EDITOR"]);
   if (error) return error;
+  const archived = request.nextUrl.searchParams.get("view") === "archived";
   try {
+    const [active, archivedCount] = await Promise.all([prisma.order.count({ where: { archivedAt: null } }), prisma.order.count({ where: { archivedAt: { not: null } } })]);
     const orders = await prisma.order.findMany({
+      where: archived ? { archivedAt: { not: null } } : { archivedAt: null },
       include: { items: true, customer: true, payments: { orderBy: { createdAt: "desc" }, take: 1, select: { provider: true, status: true } }, _count: { select: { fulfillments: true } } },
       orderBy: { createdAt: "desc" },
       take: 200,
@@ -22,6 +26,7 @@ export async function GET() {
     await syncStaleFulfillments({ orderIds: orders.filter((order) => order._count.fulfillments).map((order) => order.id) });
     const fulfillments = await prisma.podFulfillment.findMany({ where: { orderId: { in: orders.map((order) => order.id) } }, select: { orderId: true, provider: true, mode: true, status: true, providerStatus: true, carrier: true, trackingNumber: true, trackingUrl: true, lastSyncedAt: true, tracking: true, deliveredAt: true } });
     return NextResponse.json({
+      counts: { active, archived: archivedCount },
       orders: orders.map(({ _count: _ignored, ...order }) => {
         const prints = fulfillments.filter((item) => item.orderId === order.id);
         // Every item with what the customer designed and the print files made for its print shop.
@@ -39,6 +44,7 @@ export async function GET() {
         return {
           // With its print orders: the stage, every parcel's tracking and the delivery estimate.
           ...serializeOrder({ ...order, fulfillments: prints }),
+          archivedAt: order.archivedAt ? order.archivedAt.toISOString() : null,
           payment: order.payments[0] ? { provider: order.payments[0].provider, status: order.payments[0].status } : null,
           fulfillments: prints.map(({ orderId: _orderId, tracking: _tracking, ...item }) => item),
           totals: { subtotal: order.subtotalCents / 100, shipping: order.shippingCents / 100, discount: order.discountCents / 100, total: order.totalCents / 100, currency: order.currency },
@@ -56,11 +62,34 @@ export async function GET() {
   }
 }
 
-// Order statuses are set only by the payment and print-shop integrations; they cannot be edited.
-export async function PATCH() {
-  const { error } = await requireAdmin(["OWNER", "ADMIN", "EDITOR"]);
+// Archives (`?id=…&action=archive`) or restores (`&action=restore`) an order. Archiving only moves it out of the
+// active Orders list: only `archivedAt` is written (`updatedAt` is passed back unchanged, so it stays as it was too). Payments, print
+// orders, statuses and every other detail are left exactly as they are, and webhooks, the scheduled print checks
+// and the customer's account keep working on it. Order statuses are set only by the payment and print-shop
+// integrations; they cannot be edited here.
+export async function PATCH(request: NextRequest) {
+  const { error, admin } = await requireAdmin(["OWNER", "ADMIN", "EDITOR"]);
   if (error) return error;
-  return NextResponse.json({ error: "Order statuses are updated automatically by the payment and print-shop integrations and cannot be changed by hand." }, { status: 405, headers: { Allow: "GET, DELETE" } });
+  const id = request.nextUrl.searchParams.get("id");
+  const action = request.nextUrl.searchParams.get("action");
+  if (action !== "archive" && action !== "restore") {
+    return NextResponse.json({ error: "Order statuses are updated automatically by the payment and print-shop integrations and cannot be changed by hand." }, { status: 405, headers: { Allow: "GET, PATCH, DELETE" } });
+  }
+  if (!id) return jsonError("Order id is required");
+  try {
+    const order = await prisma.order.findUnique({ where: { id }, select: { id: true, number: true, archivedAt: true, updatedAt: true } });
+    if (!order) return jsonError("This order no longer exists", 404);
+    // Already in the wanted state (e.g. a second click): nothing to change.
+    if ((action === "archive") === Boolean(order.archivedAt)) return NextResponse.json({ ok: true, archivedAt: order.archivedAt?.toISOString() ?? null, unchanged: true });
+    const archivedAt = action === "archive" ? new Date() : null;
+    await prisma.$transaction([
+      prisma.order.update({ where: { id }, data: { archivedAt, updatedAt: order.updatedAt }, select: { id: true } }),
+      prisma.auditLog.create({ data: { adminUserId: admin!.id.startsWith("local") ? null : admin!.id, action: action === "archive" ? "ARCHIVE" : "RESTORE", entity: "Order", entityId: id, metadata: { number: order.number } } }),
+    ]);
+    return NextResponse.json({ ok: true, archivedAt: archivedAt?.toISOString() ?? null });
+  } catch (reason) {
+    return handleApiError(reason);
+  }
 }
 
 // Deleting removes the order and what belongs only to it (items, payments, print orders, discount

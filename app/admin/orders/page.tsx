@@ -3,8 +3,9 @@
 // Orders. Statuses are read-only here: the payment status comes from Stripe / PayPal and the
 // fulfilment status from the print shops (webhooks, scheduled checks and a refresh when this page
 // loads). Clicking an order opens its details (customer, items with the customer's design, print
-// orders); the only manual action is deleting an order, after a confirmation.
-import { useEffect, useState } from "react";
+// orders). Manual actions, each after a confirmation: archiving an order (it moves to "Archived" and can be
+// restored; nothing else about it changes) and deleting it.
+import { useEffect, useRef, useState } from "react";
 import { AdminPageHeader, AdminShell } from "@/components/admin";
 import { AdminModal, OptionChips, ProviderBadges, Thumb, clickableRow, stopRowClick } from "@/components/admin-ui";
 import { BrandLoader } from "@/components/loading";
@@ -20,7 +21,7 @@ type OrderItem = {
   photos: (string | null)[]; pages: { side: string; url: string }[]; cardSize: string | null; printFiles: PrintFile[];
 };
 type Order = {
-  id: string; dbId: string; email: string; amount: number; date: string; status: string; orderStatus: string; item: string;
+  id: string; dbId: string; email: string; amount: number; date: string; status: string; orderStatus: string; item: string; archivedAt?: string | null;
   shipping: { name: string; phone: string; recipient: string; address: string; city: string; postalCode: string; country: string; billingAddress?: string };
   payment?: { provider: string; status: string } | null;
   fulfillments?: Fulfillment[];
@@ -30,6 +31,7 @@ type Order = {
   providers?: string[];
 };
 
+type OrderView = "active" | "archived";
 const ORDER_LABEL: Record<string, string> = { PENDING: "Awaiting payment", PAID: "Paid", PROCESSING: "In production", SHIPPED: "Shipped", DELIVERED: "Delivered", CANCELLED: "Cancelled", REFUNDED: "Refunded" };
 const PAYMENT_LABEL: Record<string, string> = { PENDING: "Pending", SUCCEEDED: "Paid", FAILED: "Failed", CANCELLED: "Cancelled", REFUNDED: "Refunded" };
 const FULFILLMENT_LABEL: Record<string, string> = { NEEDS_ATTENTION: "Needs attention", READY: "Ready to send", SUBMITTING: "Sending", SUBMITTED: "Sent", IN_PRODUCTION: "In production", SHIPPED: "Shipped", DELIVERED: "Delivered", CANCELLED: "Cancelled", FAILED: "Failed (retrying)" };
@@ -40,28 +42,52 @@ const tone = (status: string) => (["DELIVERED", "SHIPPED", "SUCCEEDED", "PAID"].
 const when = (value: string | null) => (value ? new Date(value).toLocaleString("en-GB", { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" }) : "not yet");
 const placed = (value: string) => new Date(value).toLocaleString("en-GB", { day: "2-digit", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" });
 
+// Orders still being made or delivered: archiving them is allowed (it changes nothing) but worth a warning.
+const IN_PROGRESS = ["PENDING", "PAID", "PROCESSING", "SHIPPED"];
+
 export default function AdminOrdersPage() {
+  const [view, setView] = useState<OrderView>("active");
   const [loaded, setLoaded] = useState(false);
   const [loadFailed, setLoadFailed] = useState(false);
   const [orders, setOrders] = useState<Order[]>([]);
+  const [counts, setCounts] = useState<{ active: number; archived: number } | null>(null);
   const [selected, setSelected] = useState<Order | null>(null);
   const [confirming, setConfirming] = useState(false);
+  const [archiving, setArchiving] = useState<Order | null>(null);
   const [cancelProblem, setCancelProblem] = useState("");
   const [toast, setToast] = useState("");
+  const viewRef = useRef(view);
 
-  const load = async () => {
-    const response = await fetch("/api/admin/orders", { cache: "no-store" });
-    const body = await response.json();
+  const load = async (target: OrderView = viewRef.current) => {
+    const response = await fetch(`/api/admin/orders${target === "archived" ? "?view=archived" : ""}`, { cache: "no-store" });
+    const body = await response.json().catch(() => ({}));
     if (!response.ok) throw new Error(body.error || "Unable to load orders");
+    // A slower answer for the other tab must not replace the list shown.
+    if (target !== viewRef.current) return;
     setOrders(body.orders || []);
+    if (body.counts) setCounts(body.counts);
   };
-  const reload = () => { setLoaded(false); setLoadFailed(false); void load().catch((reason) => { setToast(reason instanceof Error ? reason.message : "Unable to load orders"); setLoadFailed(true); }).finally(() => setLoaded(true)); };
-  // Loaded once when the page opens (and again from Retry).
+  const reload = (target: OrderView = viewRef.current) => { setLoaded(false); setLoadFailed(false); void load(target).catch((reason) => { setToast(reason instanceof Error ? reason.message : "Unable to load orders"); setLoadFailed(true); }).finally(() => { if (target === viewRef.current) setLoaded(true); }); };
+  // Loaded once when the page opens (and again from Retry or a tab change).
   // eslint-disable-next-line react-hooks/exhaustive-deps
   useEffect(() => { reload(); }, []);
+  const switchView = (next: OrderView) => { if (next === viewRef.current) return; viewRef.current = next; setView(next); setOrders([]); reload(next); };
 
   const open = (order: Order) => { setSelected(order); setConfirming(false); setCancelProblem(""); };
   const close = () => { setSelected(null); setConfirming(false); setCancelProblem(""); };
+
+  // Archive or restore after the confirmation. The order leaves the list shown and the counts move.
+  const toggleArchive = async (order: Order) => {
+    const action = order.archivedAt ? "restore" : "archive";
+    const response = await fetch(`/api/admin/orders?id=${encodeURIComponent(order.dbId)}&action=${action}`, { method: "PATCH" });
+    const body = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(body.error || `Unable to ${action} the order`);
+    setOrders((list) => list.filter((item) => item.dbId !== order.dbId));
+    setCounts((current) => current && (action === "archive" ? { active: Math.max(0, current.active - 1), archived: current.archived + 1 } : { active: current.active + 1, archived: Math.max(0, current.archived - 1) }));
+    setArchiving(null);
+    if (selected?.dbId === order.dbId) close();
+    setToast(action === "archive" ? `Order ${order.id} archived. Find it under “Archived”.` : `Order ${order.id} restored to the active orders.`);
+  };
 
   const remove = async (force = false) => {
     if (!selected) return;
@@ -77,32 +103,35 @@ export default function AdminOrdersPage() {
     setToast("Order deleted");
   };
 
+  const tabs: [OrderView, string, number | undefined][] = [["active", "Active", counts?.active], ["archived", "Archived", counts?.archived]];
+
   return <AdminShell>
-    <AdminPageHeader eyebrow="COMMERCE" title="Orders" body="Payment status comes from Stripe / PayPal and print status from the print shops, automatically. Click an order to see everything the customer ordered and designed." action={<span className="rounded-full bg-[#e8f5ed] px-4 py-3 text-xs font-black text-[#24714b]">{orders.length} orders</span>} />
-    <section className="mt-8 overflow-hidden rounded-2xl border border-[#e4e7ee] bg-white">
+    <AdminPageHeader eyebrow="COMMERCE" title="Orders" body="Payment status comes from Stripe / PayPal and print status from the print shops, automatically. Click an order to see everything the customer ordered and designed. Archive old orders to keep this list short; they stay available under “Archived”." action={<span className="rounded-full bg-[#e8f5ed] px-4 py-3 text-xs font-black text-[#24714b]">{counts ? (view === "archived" ? counts.archived : counts.active) : orders.length} {view === "archived" ? "archived" : "active"} orders</span>} />
+    <div role="tablist" aria-label="Orders" className="mt-6 flex gap-2 overflow-x-auto pb-1">{tabs.map(([value, label, count]) => <button key={value} type="button" role="tab" aria-selected={view === value} onClick={() => switchView(value)} className={`shrink-0 rounded-full border px-3.5 py-2 text-xs font-black transition ${view === value ? "border-[#182443] bg-[#182443] text-white" : "border-[#e4e7ee] bg-white text-[#59627b] hover:border-[#182443]"}`}>{label}{count !== undefined && <span className={view === value ? "text-white/60" : "text-[#9297a4]"}> {count}</span>}</button>)}</div>
+    <section className="mt-4 overflow-hidden rounded-2xl border border-[#e4e7ee] bg-white">
       {!loaded ? <BrandLoader compact label="Loading orders…" />
-        : loadFailed ? <div role="alert" className="p-12 text-center"><p className="font-black text-[#c94758]">Unable to load orders</p><button type="button" onClick={reload} className="mt-3 rounded-full border border-[#dfd3cc] px-4 py-2 text-xs font-black">Retry</button></div>
-        : orders.length === 0 ? <div className="p-12 text-center"><p className="font-black">No orders yet</p></div>
+        : loadFailed ? <div role="alert" className="p-12 text-center"><p className="font-black text-[#c94758]">Unable to load orders</p><button type="button" onClick={() => reload()} className="mt-3 rounded-full border border-[#dfd3cc] px-4 py-2 text-xs font-black">Retry</button></div>
+        : orders.length === 0 ? <div className="p-12 text-center"><p className="font-black">{view === "archived" ? "No archived orders" : "No active orders"}</p><p className="mt-1 text-xs text-[#9297a4]">{view === "archived" ? "Orders you archive appear here and can be restored at any time." : counts?.archived ? "All orders are archived. See the “Archived” tab." : "New orders appear here."}</p></div>
         : <div className="overflow-x-auto"><table className="w-full min-w-[980px] text-left">
           <thead><tr className="border-b border-[#e4e7ee] bg-[#fafbfc] text-[10px] uppercase tracking-[.14em] text-[#9297a4]"><th className="px-5 py-3">Order</th><th className="px-5 py-3">Customer</th><th className="px-5 py-3">Total</th><th className="px-5 py-3">Status</th><th className="px-5 py-3">Provider</th><th className="px-5 py-3">Payment</th><th className="px-5 py-3">Print</th><th className="px-5 py-3 text-right">Actions</th></tr></thead>
           <tbody>{orders.map((order) => <tr key={order.dbId} {...clickableRow(() => open(order))} className="cursor-pointer border-b border-[#eef0f4] text-sm outline-none transition hover:bg-[#fafbfc] focus-visible:bg-[#fff6f2]">
-            <td className="px-5 py-4"><span className="block font-black">{order.id}</span><span className="block text-[11px] text-[#9297a4]">{placed(order.date)}</span></td>
+            <td className="px-5 py-4"><span className="block font-black">{order.id}</span><span className="block text-[11px] text-[#9297a4]">{placed(order.date)}</span>{order.archivedAt && <span className="block text-[11px] text-[#9297a4]">Archived {placed(order.archivedAt)}</span>}</td>
             <td className="px-5 py-4"><p className="font-bold">{order.shipping.name}</p><p className="text-xs text-[#737b90]">{order.email}</p></td>
             <td className="whitespace-nowrap px-5 py-4 font-black"><Price value={order.amount} /></td>
             <td className="whitespace-nowrap px-5 py-4"><StatusBadge tone={tone(order.orderStatus)}>{ORDER_LABEL[order.orderStatus] || order.orderStatus}</StatusBadge></td>
             <td className="px-5 py-4"><ProviderBadges providers={order.providers || []} /></td>
             <td className="px-5 py-4 text-xs">{order.payment ? <StatusBadge tone={tone(order.payment.status)}>{PAYMENT_LABEL[order.payment.status] || order.payment.status}</StatusBadge> : "—"}</td>
             <td className="px-5 py-4 text-xs">{order.fulfillments?.length ? order.fulfillments.map((item) => <span key={item.provider} className="block">{podProviderLabel(item.provider)}: <b>{FULFILLMENT_LABEL[item.status] || item.status}</b></span>) : <span className="text-[#9297a4]">—</span>}</td>
-            <td className="px-5 py-4 text-right" {...stopRowClick}><button type="button" onClick={() => open(order)} className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-full border border-[#dfd3cc] px-3.5 py-1.5 text-xs font-black text-[#182443] transition hover:border-[#182443] hover:bg-[#fafbfc]">View <span aria-hidden="true">→</span></button></td>
+            <td className="px-5 py-4 text-right" {...stopRowClick}><div className="inline-flex gap-2"><button type="button" onClick={() => setArchiving(order)} className="whitespace-nowrap rounded-full border border-[#dfd3cc] px-3.5 py-1.5 text-xs font-black text-[#59627b] transition hover:border-[#182443] hover:text-[#182443]">{order.archivedAt ? "Restore" : "Archive"}</button><button type="button" onClick={() => open(order)} className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-full border border-[#dfd3cc] px-3.5 py-1.5 text-xs font-black text-[#182443] transition hover:border-[#182443] hover:bg-[#fafbfc]">View <span aria-hidden="true">→</span></button></div></td>
           </tr>)}</tbody>
         </table></div>}
     </section>
 
-    {selected && <AdminModal eyebrow="ORDER DETAILS" title={selected.id} subtitle={<>Placed {placed(selected.date)} · {selected.email}</>} onClose={close}>
+    {selected && <AdminModal eyebrow={selected.archivedAt ? "ARCHIVED ORDER" : "ORDER DETAILS"} title={selected.id} subtitle={<>Placed {placed(selected.date)} · {selected.email}{selected.archivedAt ? <> · Archived {placed(selected.archivedAt)}</> : null}</>} onClose={close}>
       <OrderDetails order={selected} />
 
       {!confirming
-        ? <button type="button" onClick={() => setConfirming(true)} className="mt-8 w-full rounded-full border border-[#f3c6c2] px-5 py-3.5 text-sm font-black text-[#c94758] sm:w-auto">Delete this order</button>
+        ? <div className="mt-8 flex flex-col gap-2 sm:flex-row"><button type="button" onClick={() => setArchiving(selected)} className="w-full rounded-full border border-[#dfd3cc] px-5 py-3.5 text-sm font-black text-[#182443] hover:border-[#182443] sm:w-auto">{selected.archivedAt ? "Restore to active orders" : "Archive this order"}</button><button type="button" onClick={() => setConfirming(true)} className="w-full rounded-full border border-[#f3c6c2] px-5 py-3.5 text-sm font-black text-[#c94758] sm:w-auto">Delete this order</button></div>
         : <div role="alertdialog" aria-modal="true" aria-labelledby="delete-order-title" className="mt-8 rounded-2xl border border-[#f3c6c2] bg-[#fff0e8] p-4">
           <p id="delete-order-title" className="text-sm font-black text-[#c94758]">Delete order {selected.id}?</p>
           <p className="mt-1 text-xs leading-5 text-[#59627b]">This permanently removes the order with its items, payment records and print orders from this site. The customer account and the products are kept. Print orders already sent are <b>cancelled at the print shop first</b> (only possible before production starts). Payments are not refunded automatically.</p>
@@ -113,8 +142,26 @@ export default function AdminOrdersPage() {
           </div>
         </div>}
     </AdminModal>}
+    {archiving && <ArchiveDialog order={archiving} onCancel={() => setArchiving(null)} onConfirm={() => toggleArchive(archiving)} />}
     {toast && <Toast message={toast} onClose={() => setToast("")} />}
   </AdminShell>;
+}
+
+// Confirmation before archiving or restoring: says exactly what changes (only which list shows the order).
+function ArchiveDialog({ order, onCancel, onConfirm }: { order: Order; onCancel: () => void; onConfirm: () => Promise<void> }) {
+  const restoring = Boolean(order.archivedAt);
+  const inProgress = !restoring && IN_PROGRESS.includes(order.orderStatus);
+  return <AdminModal eyebrow={restoring ? "RESTORE ORDER" : "ARCHIVE ORDER"} title={`${restoring ? "Restore" : "Archive"} order ${order.id}?`} subtitle={<>{order.shipping.name || order.email} · <Price value={order.amount} /></>} onClose={onCancel} wide={false}>
+    <p className="text-sm leading-6 text-[#59627b]">{restoring
+      ? "The order moves back to the active Orders list."
+      : "The order moves to “Archived”, out of the active Orders list. You can restore it at any time."}</p>
+    <p className="mt-3 rounded-xl bg-[#fafbfc] p-3 text-xs leading-5 text-[#59627b]">Nothing else changes: the customer, items, payment, shipping details and print orders stay exactly as they are, and the payment and print-shop updates keep arriving.</p>
+    {inProgress && <p role="note" className="mt-3 rounded-xl border border-[#f2dca6] bg-[#fff8e6] p-3 text-xs font-bold leading-5 text-[#896816]">This order is still in progress ({ORDER_LABEL[order.orderStatus] || order.orderStatus}). Archiving does not stop or cancel it.</p>}
+    <div className="mt-5 flex gap-2">
+      <button type="button" onClick={onCancel} className="flex-1 rounded-full border border-[#dfd3cc] bg-white px-4 py-2.5 text-xs font-black">Cancel</button>
+      <LoadingButton onClick={onConfirm} loadingLabel={restoring ? "Restoring…" : "Archiving…"} errorMessage={`Unable to ${restoring ? "restore" : "archive"} the order. Try again.`} className="flex-1 rounded-full bg-[#182443] px-4 py-2.5 text-xs font-black text-white disabled:opacity-60">{restoring ? "Restore order" : "Archive order"}</LoadingButton>
+    </div>
+  </AdminModal>;
 }
 
 function Section({ title, children, action }: { title: string; children: React.ReactNode; action?: React.ReactNode }) {

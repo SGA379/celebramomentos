@@ -17,6 +17,7 @@ import { describeProductSelection, getCartItemUnitTotal } from "@/lib/cart";
 import { useCartQuote } from "@/lib/cart-quote";
 import { trackPixel } from "@/lib/meta-pixel";
 import { usePublicSettings } from "@/lib/public-settings";
+import { uploadDataUrl as uploadPhoto, uploadErrorMessage, uploadFile } from "@/lib/upload-client";
 import { RootState, setDiscountCode, type CardDesign, type CartItem } from "@/lib/store";
 import { DELIVERY_METHOD, cardSizeText, templates } from "@/lib/data";
 
@@ -113,16 +114,10 @@ export default function CheckoutPage() {
     try {
       const first = rows[0];
       if (!first) throw new Error("Tu cesta está vacía. Añade un producto antes de pagar.");
-      const uploadDataUrl = async (value: string | null, fileName: string) => {
-        if (!value || !value.startsWith("data:image/")) return value;
-        return uploadBlob(await (await fetch(value)).blob(), fileName);
-      };
-      const uploadBlob = async (blob: Blob, fileName: string) => {
-        const form = new FormData(); form.append("file", blob, fileName); form.append("kind", "CUSTOMER_UPLOAD");
-        const response = await fetch("/api/uploads", { method: "POST", body: form }); const body = await response.json();
-        if (!response.ok || !body.asset?.url) throw new Error(body.error || "No se pudo guardar una imagen");
-        return body.asset.url as string;
-      };
+      // Photos already uploaded (account cart, an earlier attempt) are reused; temporary failures are retried
+      // (lib/upload-client.ts).
+      const uploadDataUrl = async (value: string | null, fileName: string) => (value ? uploadPhoto(value, fileName).catch((reason) => { throw new Error(`${language === "pt" ? "Não foi possível carregar uma das tuas fotos" : "No se pudo subir una de tus fotos"}: ${uploadErrorMessage(reason)}`); }) : value);
+      const uploadBlob = async (blob: Blob, fileName: string) => (await uploadFile(blob, { kind: "CUSTOMER_UPLOAD", fileName })).url;
       // The final card pages, rendered from the design as the customer sees it, are the
       // artwork the print shop needs. A failed export never blocks the payment: the
       // order is then held in admin, which can render it again from the saved design.

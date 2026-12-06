@@ -7,6 +7,8 @@ import { BrandLoader } from "@/components/loading";
 import { Price, Spinner, StatusBadge, Toast } from "@/components/site";
 import { podProviderLabel, POD_PROVIDER_LABELS, type PodProvider } from "@/lib/products";
 import type { CardCustomization } from "@/lib/store";
+import { uploadErrorMessage, uploadFile } from "@/lib/upload-client";
+import { MAX_FILE_BYTES, uploadProblem, type UploadKind } from "@/lib/upload-rules";
 
 type Issue = { code: string; severity: "blocker" | "warning" | "info"; message: string };
 type Reference = { label: string; side?: string; url: string; width?: number; height?: number };
@@ -230,18 +232,14 @@ function ArtworkSlot({ slot, item, editable, busy, act, onToast }: { slot: Slot;
   const [rendering, setRendering] = useState(false);
   const label = `attach-${item.id}-${slot.unit}-${slot.area}`;
   const attach = (value: string) => act(label, { action: "attach", itemId: item.id, unit: slot.unit, area: slot.area, url: value }, "Print file attached");
-  const uploadFile = async (file: Blob, name: string, kind: string) => {
-    const form = new FormData(); form.append("file", file, name); form.append("kind", kind);
-    const response = await fetch("/api/uploads", { method: "POST", body: form });
-    const body = await response.json();
-    if (!response.ok || !body.asset?.url) throw new Error(body.error || "Upload failed");
-    return body.asset.url as string;
-  };
+  // Print files go straight to Cloudinary unchanged (no re-encoding), retried if the connection drops.
+  const uploadBlob = async (file: Blob, name: string, kind: UploadKind) => (await uploadFile(file, { kind, fileName: name })).url;
   const upload = async (file: File) => {
-    if (file.size > 10 * 1024 * 1024) { onToast("Unable to upload: files above 10 MB need a link instead"); return; }
+    const problem = uploadProblem(file, "PRINT_FILE");
+    if (problem) { onToast(`Unable to upload: ${problem}${file.size > MAX_FILE_BYTES ? " Bigger files need a link instead." : ""}`); return; }
     setUploading(true);
-    try { await attach(await uploadFile(file, file.name, "PRINT_FILE")); }
-    catch (reason) { onToast(`Unable to upload: ${reason instanceof Error ? reason.message : "try again"}`); }
+    try { await attach(await uploadBlob(file, file.name, "PRINT_FILE")); }
+    catch (reason) { onToast(`Unable to upload: ${uploadErrorMessage(reason, "try again")}`); }
     finally { setUploading(false); }
   };
   // Renders the card pages again from the design saved with the order (same renderer as checkout).
@@ -251,7 +249,7 @@ function ArtworkSlot({ slot, item, editable, busy, act, onToast }: { slot: Slot;
     try {
       const { renderCardDesign } = await import("@/components/card-design-export");
       const panels = await renderCardDesign(item.card, "es");
-      const pages = await Promise.all(panels.map(async (panel) => ({ side: panel.side, url: await uploadFile(panel.blob, `design-${panel.side}.jpg`, "CUSTOMER_UPLOAD") })));
+      const pages = await Promise.all(panels.map(async (panel) => ({ side: panel.side, url: await uploadBlob(panel.blob, `design-${panel.side}.jpg`, "CUSTOMER_UPLOAD") })));
       await act(`design-${item.id}`, { action: "design", itemId: item.id, pages }, "Card pages rendered from the saved design");
     } catch (reason) {
       onToast(`Unable to render: ${reason instanceof Error ? reason.message : "try again"}`);
