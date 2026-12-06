@@ -1,6 +1,7 @@
 import { Prisma } from "@prisma/client";
 import { markOrderFailed } from "./checkout";
 import { serializeOrder } from "./orders";
+import { purchaseItems, type PurchaseItem } from "@/lib/purchase-items";
 import { PayPalError, approvalUrl, capturePayPalOrder, firstCapture, getPayPalOrder, toCents, type PayPalOrder } from "./paypal";
 import { prisma } from "./prisma";
 import { handlePaidOrderInBackground } from "@/lib/pod/fulfillment";
@@ -8,8 +9,8 @@ import { sendOrderConfirmationInBackground } from "@/lib/server/order-email";
 import { paypalEnvironment, recordedPaymentEnvironment } from "@/lib/server/payment-environment";
 
 // livePayment: the payment was recorded as taken with the live PayPal API (real money). Sandbox payments are
-// never reported as ad conversions.
-type PayPalResultBase = { order: ReturnType<typeof serializeOrder>; livePayment: boolean };
+// never reported as ad conversions. purchaseItems: the order's stored lines for the purchase event's `items`.
+type PayPalResultBase = { order: ReturnType<typeof serializeOrder>; purchaseItems: PurchaseItem[]; livePayment: boolean };
 export type PayPalResult =
   | PayPalResultBase & { status: "paid" | "pending" | "cancelled" | "failed"; message?: string }
   | PayPalResultBase & { status: "declined"; approvalUrl: string | null }
@@ -33,7 +34,7 @@ async function result(payment: CustomerPayment, status: PayPalResult["status"], 
   const order = await prisma.order.findUniqueOrThrow({ where: { id: payment.orderId }, include: { items: true } });
   // Read after the capture was stored, so it is the environment recorded with this payment (not today's PAYPAL_MODE).
   const stored = await prisma.payment.findUnique({ where: { id: payment.id }, select: { raw: true } });
-  return { status, order: serializeOrder(order), livePayment: recordedPaymentEnvironment(stored?.raw) === "live", ...extra } as PayPalResult;
+  return { status, order: serializeOrder(order), purchaseItems: purchaseItems(order.items), livePayment: recordedPaymentEnvironment(stored?.raw) === "live", ...extra } as PayPalResult;
 }
 
 function existingStatus(payment: CustomerPayment): PayPalResult["status"] | null {

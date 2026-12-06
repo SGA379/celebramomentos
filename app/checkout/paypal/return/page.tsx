@@ -10,6 +10,7 @@ import { clearCartItems, removeCartItems } from "@/lib/store";
 import { forgetCheckout, purchasedItemIds } from "@/lib/checkout-tracker";
 import { trackPurchaseOnce } from "@/lib/meta-pixel";
 import { trackPurchaseConversionOnce } from "@/lib/purchase-conversion";
+import { cleanPurchaseItems } from "@/lib/purchase-items";
 
 type State = "loading" | "paid" | "pending" | "failed" | "cancelled" | "declined" | "not_approved" | "error";
 
@@ -40,7 +41,7 @@ export default function PayPalReturnPage() {
           dispatch(bought ? removeCartItems(bought) : clearCartItems());
           forgetCheckout();
           trackPurchaseOnce(body.order?.id || "", Number(body.order?.amount), body.livePayment === true);
-          trackPurchaseConversionOnce({ orderNumber: body.order?.id || "", value: Number(body.order?.amount), currency: body.order?.currency || "", livePayment: body.livePayment === true });
+          trackPurchaseConversionOnce({ orderNumber: body.order?.id || "", value: Number(body.order?.amount), currency: body.order?.currency || "", livePayment: body.livePayment === true, items: cleanPurchaseItems(body.purchaseItems) });
         }
         setState(body.status as State);
       })

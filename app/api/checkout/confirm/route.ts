@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { requireCustomer } from "@/lib/server/auth";
 import { handleApiError, jsonError } from "@/lib/server/http";
 import { serializeOrder } from "@/lib/server/orders";
+import { purchaseItems } from "@/lib/purchase-items";
 import { prisma } from "@/lib/server/prisma";
 import { stripe } from "@/lib/server/stripe";
 import { handlePaidOrderInBackground } from "@/lib/pod/fulfillment";
@@ -53,7 +54,8 @@ export async function POST(request: NextRequest) {
     }
     const refreshed = await prisma.order.findUniqueOrThrow({ where: { id: order.id }, include: { items: true } });
     // livePayment: Stripe took real money (live keys). Test-mode payments are never reported as ad conversions.
-    return NextResponse.json({ order: serializeOrder(refreshed), paid: refreshed.status === "PAID" || refreshed.status === "PROCESSING" || refreshed.status === "SHIPPED" || refreshed.status === "DELIVERED", livePayment: stripeEnvironment(session.livemode) === "live" });
+    // purchaseItems: the order's stored lines for the purchase event's `items` (lib/purchase-items.ts).
+    return NextResponse.json({ order: serializeOrder(refreshed), purchaseItems: purchaseItems(refreshed.items), paid: refreshed.status === "PAID" || refreshed.status === "PROCESSING" || refreshed.status === "SHIPPED" || refreshed.status === "DELIVERED", livePayment: stripeEnvironment(session.livemode) === "live" });
   } catch (reason) {
     return handleApiError(reason);
   }

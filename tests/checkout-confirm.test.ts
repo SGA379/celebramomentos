@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const state = { claims: [] as number[], background: 0, email: 0, discountIncrements: 0, status: "PENDING", livemode: false as boolean | undefined, paymentData: [] as Record<string, unknown>[] };
-const order = { id: "o1", number: "CM-1", email: "a@example.org", totalCents: 2250, currency: "eur", customerId: "c1", createdAt: new Date(), shippingAddress: {}, items: [{ name: "Tarjeta", quantity: 1 }], payments: [{ id: "p1", stripeCheckoutId: "cs_1" }], discountUsages: [{ discountId: "d1" }] };
+const order = { id: "o1", number: "CM-1", email: "a@example.org", totalCents: 2250, currency: "eur", customerId: "c1", createdAt: new Date(), shippingAddress: {}, items: [{ name: "Tarjeta", quantity: 1, productId: "prod_card", templateId: "tpl_1", variantId: null, unitPriceCents: 1850 }], payments: [{ id: "p1", stripeCheckoutId: "cs_1" }], discountUsages: [{ discountId: "d1" }] };
 
 const tx = {
   order: { updateMany: async () => { const count = state.claims.shift() ?? 0; if (count) state.status = "PAID"; return { count }; } },
@@ -66,5 +66,12 @@ describe("what the success page needs for the purchase conversion", () => {
       const body = await (await confirm()).json();
       expect(body).toMatchObject({ paid: true, livePayment, order: { id: "CM-1", amount: 22.5, currency: "EUR" } });
     }
+  });
+
+  it("returns the order's stored lines as purchase items (stored unit price, not recalculated)", async () => {
+    state.claims = [1]; state.livemode = true;
+    const body = await (await confirm()).json();
+    expect(body.purchaseItems).toEqual([{ item_id: "prod_card", item_name: "Tarjeta", price: 18.5, quantity: 1 }]);
+    expect(body.order.amount).toBe(22.5);
   });
 });
