@@ -10,8 +10,9 @@ import { clearCartItems, removeCartItems } from "@/lib/store";
 import { forgetCheckout, purchasedItemIds } from "@/lib/checkout-tracker";
 import { trackPurchaseOnce } from "@/lib/meta-pixel";
 import { trackPurchaseConversionOnce } from "@/lib/purchase-conversion";
+import { cleanPurchaseItems, type PurchaseItem } from "@/lib/purchase-items";
 
-type Outcome = { state: "paid" | "pending" | "error"; orderNumber: string; amount: number; orderId?: string; currency?: string; livePayment?: boolean };
+type Outcome = { state: "paid" | "pending" | "error"; orderNumber: string; amount: number; orderId?: string; currency?: string; livePayment?: boolean; items?: PurchaseItem[] };
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 // Asks the server whether Stripe has confirmed the payment. The page only reports success when the
@@ -25,7 +26,7 @@ async function confirmPayment(sessionId: string): Promise<Outcome> {
     try {
       const response = await fetch("/api/checkout/confirm", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ sessionId }) });
       const body = await response.json().catch(() => ({}));
-      if (response.ok && body.paid) return { state: "paid", orderNumber: body.order?.id || "", amount: Number(body.order?.amount), orderId: body.order?.dbId, currency: body.order?.currency, livePayment: body.livePayment === true };
+      if (response.ok && body.paid) return { state: "paid", orderNumber: body.order?.id || "", amount: Number(body.order?.amount), orderId: body.order?.dbId, currency: body.order?.currency, livePayment: body.livePayment === true, items: cleanPurchaseItems(body.purchaseItems) };
       if (response.ok) {
         // Stripe has not confirmed (yet): look again a couple of times before saying "pending".
         if (attempt >= 2) return { state: "pending", orderNumber: body.order?.id || "", amount: 0 };
@@ -61,7 +62,7 @@ export default function CheckoutSuccessPage() {
         dispatch(bought ? removeCartItems(bought) : clearCartItems());
         forgetCheckout();
         trackPurchaseOnce(outcome.orderNumber, outcome.amount, outcome.livePayment === true);
-        trackPurchaseConversionOnce({ orderNumber: outcome.orderNumber, value: outcome.amount, currency: outcome.currency || "", livePayment: outcome.livePayment === true });
+        trackPurchaseConversionOnce({ orderNumber: outcome.orderNumber, value: outcome.amount, currency: outcome.currency || "", livePayment: outcome.livePayment === true, items: outcome.items });
       }
       if (!mounted.current) return;
       setOrderNumber(outcome.orderNumber);

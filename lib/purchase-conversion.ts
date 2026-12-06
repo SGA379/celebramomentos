@@ -12,14 +12,17 @@
 // - the visitor accepted marketing cookies and GTM is loaded, so no tag fires without consent;
 // - this order was not already sent from this browser (refresh, back/forward, a second confirmation). Google Ads
 //   also deduplicates by transaction_id, which covers another device or cleared storage.
-// Only the order number, total and currency are sent: no name, email, address or payment details.
+// Only the order number, total, currency and the lines bought (product, name, unit price, quantity) are sent:
+// no name, email, address or payment details.
 import { readConsent } from "./consent";
+import { cleanPurchaseItems, type PurchaseItem } from "./purchase-items";
 
 declare global {
   interface Window { dataLayer?: unknown[] }
 }
 
-export type PurchaseConversion = { orderNumber: string; value: number; currency: string; livePayment: boolean };
+// items: the order's lines as stored (lib/purchase-items.ts). Optional: without them the event is sent as before.
+export type PurchaseConversion = { orderNumber: string; value: number; currency: string; livePayment: boolean; items?: PurchaseItem[] };
 
 const SENT_KEY = "celebra-gtm-purchases-v1";
 // The id the GTM loader gives its script; it exists only once consent was given on a tracked page.
@@ -32,7 +35,7 @@ const sentOrders = (): string[] => {
   } catch { return []; }
 };
 
-export function trackPurchaseConversionOnce({ orderNumber, value, currency, livePayment }: PurchaseConversion) {
+export function trackPurchaseConversionOnce({ orderNumber, value, currency, livePayment, items }: PurchaseConversion) {
   if (typeof window === "undefined" || livePayment !== true) return false;
   const code = (currency || "").trim().toUpperCase();
   if (!orderNumber || !/^[A-Z]{3}$/.test(code) || !Number.isFinite(value) || value <= 0) return false;
@@ -43,6 +46,8 @@ export function trackPurchaseConversionOnce({ orderNumber, value, currency, live
   try { window.localStorage.setItem(SENT_KEY, JSON.stringify([...sent, orderNumber].slice(-50))); } catch { /* storage blocked: Google Ads still deduplicates by transaction_id */ }
   // Google's recommendation: clear the previous ecommerce object so no field of an earlier event carries over.
   window.dataLayer.push({ ecommerce: null });
-  window.dataLayer.push({ event: "purchase", ecommerce: { transaction_id: orderNumber, value: Math.round(value * 100) / 100, currency: code } });
+  // value stays the amount charged (subtotal + shipping − discount); the items' prices are the stored unit prices.
+  const lines = cleanPurchaseItems(items);
+  window.dataLayer.push({ event: "purchase", ecommerce: { transaction_id: orderNumber, value: Math.round(value * 100) / 100, currency: code, ...(lines.length ? { items: lines } : {}) } });
   return true;
 }

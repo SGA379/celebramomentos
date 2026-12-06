@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const state = vi.hoisted(() => ({ paymentUpdates: [] as { data: Record<string, unknown> }[], background: [] as string[], event: null as Record<string, unknown> | null, orderStatus: "PENDING" }));
 
 vi.mock("@/lib/server/prisma", () => {
-  const order = () => ({ id: "o1", status: state.orderStatus, totalCents: 2250, currency: "eur", customerId: "c1", cartLineIds: [], discountUsages: [], items: [], payments: [{ id: "p1", provider: "paypal", stripeCheckoutId: "cs_1", status: "PENDING" }] });
+  const order = () => ({ id: "o1", status: state.orderStatus, totalCents: 2250, currency: "eur", customerId: "c1", cartLineIds: [], discountUsages: [], items: [{ productId: "prod_mug", templateId: null, variantId: "var_1", name: "Taza", quantity: 2, unitPriceCents: 1125 }], payments: [{ id: "p1", provider: "paypal", stripeCheckoutId: "cs_1", status: "PENDING" }] });
   const tx = {
     stripeEvent: { create: async () => ({}) },
     order: { findUnique: async () => order(), updateMany: async () => { const claimed = state.orderStatus === "PENDING"; state.orderStatus = "PAID"; return { count: claimed ? 1 : 0 }; } },
@@ -75,5 +75,10 @@ describe("PayPal capture", () => {
     state.orderStatus = "PENDING"; state.paymentUpdates = [];
     process.env.PAYPAL_MODE = "sandbox";
     expect(await reconcilePayPalPayment("PAYPAL-1")).toMatchObject({ status: "paid", livePayment: false });
+  });
+
+  it("gives the return page the order's stored lines as purchase items", async () => {
+    process.env.PAYPAL_MODE = "live";
+    expect(await reconcilePayPalPayment("PAYPAL-1")).toMatchObject({ status: "paid", purchaseItems: [{ item_id: "prod_mug", item_name: "Taza", price: 11.25, quantity: 2 }] });
   });
 });
