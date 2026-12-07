@@ -40,6 +40,22 @@ export function catalogImage(product: Pick<CatalogProduct, "images" | "kind">) {
   return product.images[0]?.asset.url || getProductPreviewImage(product.kind);
 }
 
+export function catalogImageAlt(product: Pick<CatalogProduct, "images" | "kind" | "name">, es = true) {
+  const firstImage = product.images[0];
+  const storedAlt = firstImage?.asset.url ? firstImage.alt?.trim() : null;
+  if (storedAlt) return storedAlt;
+
+  const context: Record<ProductKind, { es: string; pt: string }> = {
+    POSTCARD: { es: "tarjeta personalizada con foto", pt: "cartão personalizado com fotografia" },
+    WALL_ART: { es: "póster de arte de pared personalizado con foto", pt: "poster de arte de parede personalizado com fotografia" },
+    MAGNET: { es: "imanes de fotos para nevera personalizados", pt: "ímanes de fotografias personalizados para frigorífico" },
+    PHONE_CASE: { es: "funda de móvil personalizada con foto", pt: "capa de telemóvel personalizada com fotografia" },
+    MUG: { es: "taza de cerámica personalizada con foto", pt: "caneca de cerâmica personalizada com fotografia" },
+    CALENDAR: { es: "calendario personalizado con fotos", pt: "calendário personalizado com fotografias" },
+  };
+  return `${product.name}: ${context[product.kind][es ? "es" : "pt"]}`;
+}
+
 export const formatCatalogPrice = (cents: number) => (cents / 100).toFixed(2).replace(".", ",") + " €";
 
 // "Desde" price for products whose sizes have different prices.
@@ -78,7 +94,7 @@ export function PublishedProducts({ catalog, title, es = true, selectedId, onSel
             return (
               <article key={product.id} className={`overflow-hidden rounded-[22px] border bg-white shadow-sm ${selected ? "border-[#ee5264] ring-2 ring-[#ee5264]/20" : "border-[#eadbd3]"}`}>
                 {/* eslint-disable-next-line @next/next/no-img-element */}
-                <div className="aspect-[4/3] bg-[#f8efe8]"><img src={catalogImage(product)} alt={product.name} className="h-full w-full object-cover" /></div>
+                <div className="aspect-[4/3] bg-[#f8efe8]"><img src={catalogImage(product)} alt={catalogImageAlt(product, es)} className="h-full w-full object-cover" /></div>
                 <div className="p-5">
                   <div className="flex items-start justify-between gap-3"><h3 className="text-lg font-black text-[#182443]">{product.name}</h3><span className="shrink-0 text-sm font-black text-[#ee5264]">{catalogPriceLabel(product, es)}</span></div>
                   {product.description && <p className="mt-2 text-sm leading-6 text-[#737b90]">{product.description}</p>}

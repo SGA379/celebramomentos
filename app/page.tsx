@@ -1,3 +1,4 @@
+import type { Metadata } from "next";
 import { getHomepageImages } from "@/lib/server/settings";
 import Home from "./home-client";
 
@@ -5,6 +6,14 @@ import Home from "./home-client";
 // the server, so the page arrives with the right pictures instead of swapping
 // them in after load. The page is cached; saving an image in admin refreshes it.
 export const revalidate = 300;
+
+export const metadata: Metadata = {
+  title: "Regalos Personalizados con Fotos | Celebra Momentos",
+  description: "Crea regalos personalizados con tus fotos: tarjetas de cumpleaños, calendarios, tazas, imanes y fundas. Envío gratis desde 35 € a España y Portugal.",
+  alternates: {
+    canonical: "https://www.celebra-momentos.com/",
+  },
+};
 
 export default async function HomePage() {
   // If the database is unreachable the page still shows its built-in images.

@@ -83,7 +83,7 @@ export type CatalogProduct = {
   featured: boolean;
   basePriceCents: number;
   metadata: { templateSlug?: string; photoCount?: number; provider?: string; printFile?: PrintFile | null } | null;
-  images: { asset: { url: string | null } }[];
+  images: { alt: string | null; asset: { url: string | null } }[];
   // photoCount overrides the product's photo count for this size (e.g. a pack of 3 magnets).
   variants: { id: string; name: string; priceCents: number; photoCount: number | null }[];
   options: { id: string; key: string; name: string; required: boolean; config: ProductOptionConfig | null }[];

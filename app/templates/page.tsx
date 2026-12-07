@@ -8,7 +8,7 @@ import { Icon } from "@/components/icons";
 import { PageIntro, SiteFooter, SiteHeader } from "@/components/site";
 import { ProductGridSkeleton } from "@/components/loading";
 import { TemplateCard } from "@/components/template-card";
-import { catalogImage, formatCatalogPrice } from "@/components/published-products";
+import { catalogImage, catalogImageAlt, formatCatalogPrice } from "@/components/published-products";
 import { templates as builtInTemplates, type Template } from "@/lib/data";
 import { productHref, type CatalogProduct } from "@/lib/products";
 import { RootState } from "@/lib/store";
@@ -45,14 +45,14 @@ export default function TemplatesPage() {
   const copy = es
     ? {
         eyebrow: "TARJETAS PERSONALIZADAS",
-        title: "Elige tu tipo de tarjeta",
+        title: "Tarjetas Personalizadas de Cumpleaños y Aniversario",
         body: "Tarjetas de cumpleaños y aniversario personalizadas en tres estilos: Tradicional, Collage y Magazine. Elige el que más te guste.",
         detail: "¿Buscas una tarjeta de cumpleaños para amiga o una tarjeta de aniversario personalizada? Elige un estilo, añade tus fotos y escribe tu mensaje.",
         customize: "Empezar a personalizar",
       }
     : {
         eyebrow: "CARTÕES PERSONALIZADOS",
-        title: "Escolhe o teu tipo de cartão",
+        title: "Cartões Personalizados para Aniversários e Datas Especiais",
         body: "Três estilos únicos para contar a tua história. Escolhe o que mais gostas.",
         detail: undefined,
         customize: "Começar a personalizar",
@@ -115,8 +115,28 @@ export default function TemplatesPage() {
         <div className="container">
           <PageIntro eyebrow={copy.eyebrow} title={copy.title} body={copy.body} detail={copy.detail} />
 
-          {/* 3 Visual Card Type Selectors */}
-          <div className="mx-auto mt-12 grid max-w-[900px] gap-5 sm:grid-cols-3">
+<p className="mx-auto mt-3 max-w-3xl text-center text-sm text-[#68718a]">
+  {es ? (
+    <>
+      Descubre nuestro{" "}
+      <Link href="/calendars" className="font-bold text-[#ee5264] underline underline-offset-4">
+        calendario familiar personalizado
+      </Link>
+      .
+    </>
+  ) : (
+    <>
+      Descobre o nosso{" "}
+      <Link href="/calendars" className="font-bold text-[#ee5264] underline underline-offset-4">
+        calendário familiar personalizado
+      </Link>
+      .
+    </>
+  )}
+</p>
+
+{/* 3 Visual Card Type Selectors */}
+<div className="mx-auto mt-12 grid max-w-[900px] gap-5 sm:grid-cols-3">
             {cardTypes.map((type) => (
               <button
                 key={type.id}
@@ -146,6 +166,32 @@ export default function TemplatesPage() {
             ))}
           </div>
 
+          <p className="mx-auto mt-6 max-w-3xl text-center text-sm text-[#68718a]">
+  {es ? (
+    <>
+      También puedes crear{" "}
+      <Link
+        href="/magnets"
+        className="font-bold text-[#ee5264] underline underline-offset-4"
+      >
+        imanes de fotos para nevera
+      </Link>
+      {" "}con tus recuerdos favoritos.
+    </>
+  ) : (
+    <>
+      Também podes criar{" "}
+      <Link
+        href="/magnets"
+        className="font-bold text-[#ee5264] underline underline-offset-4"
+      >
+        ímanes de fotos para frigorífico
+      </Link>
+      {" "}com as tuas melhores recordações.
+    </>
+  )}
+</p>
+
           {/* Templates Grid */}
           {loadingCatalog ? <ProductGridSkeleton className="mx-auto mt-10 grid max-w-[1180px] gap-5 md:grid-cols-2 lg:grid-cols-3" label={es ? "Cargando diseños…" : "A carregar designs…"} /> : <section className="mx-auto mt-10 grid max-w-[1180px] gap-5 md:grid-cols-2 lg:grid-cols-3" aria-label={copy.eyebrow}>
             {filteredTemplates.length > 0
@@ -160,7 +206,7 @@ export default function TemplatesPage() {
           </section>}
 
           {!loadingCatalog && productsFailed && <p role="alert" className="mx-auto mt-16 max-w-[1180px] rounded-xl border border-[#f3c6c2] bg-[#fff0e8] p-4 text-sm font-bold text-[#c94758]">{es ? "No hemos podido cargar las tarjetas del catálogo ahora mismo." : "Não foi possível carregar os cartões do catálogo agora."}</p>}
-          {allPublishedProducts.length > 0 && <section className="mx-auto mt-16 max-w-[1180px]" aria-label={es ? "Productos disponibles" : "Produtos disponíveis"}><div className="mb-5"><p className="text-[10px] font-black uppercase tracking-[.18em] text-[#ee5264]">{es ? "NUEVO EN LA TIENDA" : "NOVO NA LOJA"}</p><h2 className="mt-2 text-2xl font-black text-[#182443]">{es ? "Más productos para tus momentos" : "Mais produtos para os teus momentos"}</h2></div><div className="grid gap-5 md:grid-cols-2 lg:grid-cols-3">{allPublishedProducts.map((product) => { const image = catalogImage(product); return <article key={product.id} className="overflow-hidden rounded-[22px] border border-[#eadbd3] bg-white shadow-sm"><div className="aspect-[4/3] bg-[#f8efe8]"><img src={image} alt={product.name} className="h-full w-full object-cover" /></div><div className="p-5"><div className="flex items-start justify-between gap-3"><h3 className="text-lg font-black text-[#182443]">{product.name}</h3><span className="shrink-0 text-sm font-black text-[#ee5264]">{formatCatalogPrice(product.basePriceCents)}</span></div>{product.description && <p className="mt-2 text-sm leading-6 text-[#737b90]">{product.description}</p>}<Link href={productHref(product)} className="mt-4 inline-flex rounded-full bg-[#182443] px-4 py-2.5 text-xs font-black text-white hover:bg-[#ee5264]">Personalizar</Link></div></article>; })}</div></section>}
+          {allPublishedProducts.length > 0 && <section className="mx-auto mt-16 max-w-[1180px]" aria-label={es ? "Productos disponibles" : "Produtos disponíveis"}><div className="mb-5"><p className="text-[10px] font-black uppercase tracking-[.18em] text-[#ee5264]">{es ? "NUEVO EN LA TIENDA" : "NOVO NA LOJA"}</p><h2 className="mt-2 text-2xl font-black text-[#182443]">{es ? "Más productos para tus momentos" : "Mais produtos para os teus momentos"}</h2></div><div className="grid gap-5 md:grid-cols-2 lg:grid-cols-3">{allPublishedProducts.map((product) => { const image = catalogImage(product); return <article key={product.id} className="overflow-hidden rounded-[22px] border border-[#eadbd3] bg-white shadow-sm"><div className="aspect-[4/3] bg-[#f8efe8]"><img src={image} alt={catalogImageAlt(product, es)} className="h-full w-full object-cover" /></div><div className="p-5"><div className="flex items-start justify-between gap-3"><h3 className="text-lg font-black text-[#182443]">{product.name}</h3><span className="shrink-0 text-sm font-black text-[#ee5264]">{formatCatalogPrice(product.basePriceCents)}</span></div>{product.description && <p className="mt-2 text-sm leading-6 text-[#737b90]">{product.description}</p>}<Link href={productHref(product)} className="mt-4 inline-flex rounded-full bg-[#182443] px-4 py-2.5 text-xs font-black text-white hover:bg-[#ee5264]">Personalizar</Link></div></article>; })}</div></section>}
 
           <div className="mt-10 flex flex-col items-center justify-between gap-4 rounded-[24px] bg-[#182443] p-6 text-white sm:flex-row sm:px-8">
             <div>
