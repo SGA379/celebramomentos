@@ -1,11 +1,10 @@
 "use client";
 
-import { CardPreview } from "@/components/card-preview";
+import { HOMEPAGE_IMAGE_DEFAULTS } from "@/lib/homepage-images";
 
 // The three example cards of the home page section "Hecho por vosotros" / "Feito por vocês" (Customer creations).
-// Without a custom image each card shows its built-in design: a frame, the title and stickers around a photo.
-// An image uploaded in admin → Homepage replaces the whole card: it is shown complete and as uploaded, with
-// nothing of the built-in design around or over it. Removing it brings the built-in design back.
+// Each card is only a picture, with no card frame, title or stickers: the image uploaded in admin → Homepage,
+// shown complete and as uploaded, or, until there is one (and again once it is removed), a built-in photo.
 export type CreationCardId = "made.graduation" | "made.romantic" | "made.magazine";
 
 type ShowcaseCardProps = {
@@ -25,22 +24,37 @@ const creationAlt: Record<CreationCardId, { es: string; pt: string }> = {
   "made.magazine": { es: "Tarjeta estilo revista creada por un cliente", pt: "Cartão estilo revista criado por um cliente" },
 };
 
-// One example card: the admin's image when there is one, otherwise the built-in design.
-export function CustomerCreationCard({ id, language, image }: { id: CreationCardId; language: "es" | "pt"; image?: string }) {
-  if (image) return <CustomCreationImage src={image} alt={creationAlt[id][language]} />;
-  if (id === "made.magazine") return <MagazineShowcaseCard language={language} />;
-  return <ShowcaseCard variant={id === "made.graduation" ? "graduation" : "birthday"} language={language} />;
-}
+// Describes the built-in photos.
+const defaultAlt: Record<CreationCardId, { es: string; pt: string }> = {
+  "made.graduation": { es: "Graduada con un ramo de flores", pt: "Finalista com um ramo de flores" },
+  "made.romantic": { es: "Pareja abrazada al atardecer", pt: "Casal abraçado ao pôr do sol" },
+  "made.magazine": { es: "Joven futbolista celebrando un gol", pt: "Jovem futebolista a celebrar um golo" },
+};
 
-// The uploaded image as the whole card, at the size the built-in card takes (so the row keeps its layout),
-// scaled to fit without cropping or stretching. No background, frame, border, shadow or overlay is added.
-function CustomCreationImage({ src, alt }: { src: string; alt: string }) {
-  return <article className="relative aspect-[.78/1] transition duration-300 hover:-translate-y-1">
+// Every card takes the same space as before (the card shape, .78:1), so the row keeps its layout.
+const tile = "relative aspect-[.78/1] transition duration-300 hover:-translate-y-1";
+
+// One example card: the admin's image when there is one, otherwise the built-in photo. Never a frame.
+export function CustomerCreationCard({ id, language, image }: { id: CreationCardId; language: "es" | "pt"; image?: string }) {
+  if (image) {
+    // The uploaded image, scaled to fit without cropping or stretching. No background, border, shadow or overlay.
+    return <article className={tile}>
+      {/* eslint-disable-next-line @next/next/no-img-element */}
+      <img src={image} alt={creationAlt[id][language]} loading="lazy" decoding="async" className="h-full w-full object-contain" />
+    </article>;
+  }
+  const alt = defaultAlt[id][language];
+  // The built-in magazine photo is the top left quarter of a contact sheet (as the admin preview crops it).
+  if (id === "made.magazine") return <article className={`${tile} overflow-hidden rounded-[24px]`}>
+    <div role="img" aria-label={alt} className="h-full w-full bg-no-repeat" style={{ backgroundImage: `url(${HOMEPAGE_IMAGE_DEFAULTS[id]})`, backgroundSize: "auto 200%", backgroundPosition: "9% 0%" }} />
+  </article>;
+  return <article className={`${tile} overflow-hidden rounded-[24px]`}>
     {/* eslint-disable-next-line @next/next/no-img-element */}
-    <img src={src} alt={alt} loading="lazy" decoding="async" className="h-full w-full object-contain" />
+    <img src={HOMEPAGE_IMAGE_DEFAULTS[id]} alt={alt} loading="lazy" decoding="async" className="h-full w-full object-cover" />
   </article>;
 }
 
+// The framed birthday card design, used by the template cards (components/template-card.tsx).
 export function ShowcaseCard({ variant, language }: ShowcaseCardProps) {
   const graduation = variant === "graduation";
   const title = language === "pt" ? "Feliz aniversário" : "Feliz cumpleaños";
@@ -61,22 +75,4 @@ export function ShowcaseCard({ variant, language }: ShowcaseCardProps) {
       <span className={`absolute z-30 text-[clamp(16px,3.5vw,30px)] drop-shadow-sm ${graduation ? "bottom-[10%] left-[12%]" : "bottom-[19%] left-[22%]"}`}>{graduation ? "⭐" : "🎈"}</span>
     </div>
   </article>;
-}
-
-// The built-in magazine card (template-magazine with its own cover photo).
-export function MagazineShowcaseCard({ language }: { language: "es" | "pt" }) {
-  return (
-    <article className="group relative aspect-[.78/1] overflow-hidden rounded-[24px] border border-[#d9cbc4] bg-[#fffdf8] p-[7%] shadow-[0_22px_50px_rgba(80,48,38,.2)] transition duration-300 hover:-translate-y-1 hover:shadow-[0_28px_60px_rgba(80,48,38,.25)]">
-      <div className="h-full overflow-hidden rounded-[12px] shadow-lg ring-1 ring-[#d91b2a]/20 transition duration-500 group-hover:scale-[1.02]">
-        <CardPreview
-          compact
-          templateId="template-magazine"
-          message={language === "pt" ? "Feliz aniversário" : "Feliz cumpleaños"}
-          emojiElements={[]}
-          photoDataUrls={[null, null, null, null]}
-          className="h-full w-full !aspect-auto"
-        />
-      </div>
-    </article>
-  );
 }

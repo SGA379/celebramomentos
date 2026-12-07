@@ -15,7 +15,7 @@ export const HOMEPAGE_SECTIONS: readonly { id: HomepageSectionId; title: string;
   { id: "moments", title: "Moments", where: "“Hecho para emocionar” / “Feito para emocionar” (Handmade to move) — one photo per occasion; the title sits at the bottom." },
   { id: "inspire", title: "Gift ideas", where: "“Inspírate” / “Inspira-te” (Get inspired) — three tall cards with the title at the bottom." },
   { id: "transformations", title: "Before and after", where: "“Tu foto. Tus palabras. Tu historia.” — each pair shows the customer's photo and the finished product." },
-  { id: "made", title: "Customer creations", where: "“Hecho por vosotros” / “Feito por vocês” — an uploaded image replaces the whole example card and is shown complete, exactly as uploaded (no frame, text or stickers are added). Without one, the card shows its built-in design." },
+  { id: "made", title: "Customer creations", where: "“Hecho por vosotros” / “Feito por vocês” — each example card is just a picture, with no card frame, text or stickers. An uploaded image is shown complete, exactly as uploaded; without one, the card shows the built-in photo." },
 ];
 
 type Ratio = readonly [number, number];
@@ -23,8 +23,8 @@ type Ratio = readonly [number, number];
 // `crop`: the built-in image is a part of a larger picture, so the admin
 // preview shows that part instead of the whole file.
 const slot = <const Id extends string>(id: Id, section: HomepageSectionId, label: string, fallback: string, ratio: Ratio, size: string, crop = false) => ({ id, section, label, fallback, ratio, size, crop, whole: false as const });
-// A Customer creations card: an uploaded image is the whole card, shown uncropped (components/showcase-card.tsx);
-// without one the card shows its built-in design, of which `fallback` is only the photo.
+// A Customer creations card: only a picture, never a frame (components/showcase-card.tsx). An uploaded image is
+// shown uncropped; without one the card shows `fallback`.
 const card = <const Id extends string>(id: Id, label: string, fallback: string) => ({ id, section: "made" as HomepageSectionId, label, fallback, ratio: [78, 100] as Ratio, size: "1170 × 1500 px (portrait, the card's shape) — other shapes are shown whole, not cropped", crop: false, whole: true as const });
 
 export const HOMEPAGE_IMAGE_SLOTS = [
