@@ -96,10 +96,10 @@ export default function AdminHomepageImagesPage() {
                 const custom = images[slot.id];
                 const working = busy === slot.id;
                 return <article key={slot.id} className="overflow-hidden rounded-2xl border border-[#e4e7ee] bg-white">
-                  <div className="relative bg-[#f4eee9]" style={{ aspectRatio: `${slot.ratio[0]} / ${slot.ratio[1]}` }}>
+                  <div className={`relative ${slot.whole ? "bg-white" : "bg-[#f4eee9]"}`} style={{ aspectRatio: `${slot.ratio[0]} / ${slot.ratio[1]}` }}>
                     {slot.whole
-                      // Customer creations: the card as the home page shows it, the whole uploaded image or the built-in design.
-                      ? <div className="h-full overflow-hidden p-[8%]"><CustomerCreationCard id={slot.id} language="es" image={custom} /></div>
+                      // Customer creations: only the picture, as the home page shows it (the whole uploaded image or the built-in photo).
+                      ? <CustomerCreationCard id={slot.id} language="es" image={custom} />
                       : custom || !slot.crop
                       // eslint-disable-next-line @next/next/no-img-element
                       ? <img src={custom || slot.fallback} alt={slot.label} className="h-full w-full object-cover" />
