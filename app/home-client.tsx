@@ -7,8 +7,7 @@ import { HOMEPAGE_IMAGE_DEFAULTS, type HomepageImageId, type HomepageImages } fr
 import Link from "next/link";
 import { useSelector } from "react-redux";
 import { Icon } from "@/components/icons";
-import { CardPreview } from "@/components/card-preview";
-import { ShowcaseCard } from "@/components/showcase-card";
+import { CustomerCreationCard } from "@/components/showcase-card";
 import { SiteFooter, SiteHeader, SocialLinks } from "@/components/site";
 import { RootState } from "@/lib/store";
 
@@ -1045,9 +1044,9 @@ export default function Home({ homepageImages }: { homepageImages: HomepageImage
               }
             />
             <div className="mx-auto mt-10 grid max-w-[1180px] gap-6 sm:grid-cols-2 lg:grid-cols-3">
-              <ShowcaseCard variant="graduation" language={language} image={homepageImages["made.graduation"]} />
-              <ShowcaseCard variant="birthday" language={language} image={homepageImages["made.romantic"]} />
-              <MagazineShowcaseCard language={language} image={homepageImages["made.magazine"]} />
+              <CustomerCreationCard id="made.graduation" language={language} image={homepageImages["made.graduation"]} />
+              <CustomerCreationCard id="made.romantic" language={language} image={homepageImages["made.romantic"]} />
+              <CustomerCreationCard id="made.magazine" language={language} image={homepageImages["made.magazine"]} />
             </div>
             <div className="mx-auto mt-10 max-w-[760px] rounded-[28px] border border-[#eadbd3] bg-white p-6 text-center shadow-sm sm:p-9">
               <p className="text-sm font-black sm:text-base">
@@ -1267,23 +1266,6 @@ function SectionHeading({
         </p>
       )}
     </div>
-  );
-}
-// image: the admin's cover photo; without one the card shows the built-in photo.
-function MagazineShowcaseCard({ language, image }: { language: "es" | "pt"; image?: string }) {
-  return (
-    <article className="group relative aspect-[.78/1] overflow-hidden rounded-[24px] border border-[#d9cbc4] bg-[#fffdf8] p-[7%] shadow-[0_22px_50px_rgba(80,48,38,.2)] transition duration-300 hover:-translate-y-1 hover:shadow-[0_28px_60px_rgba(80,48,38,.25)]">
-      <div className="h-full overflow-hidden rounded-[12px] shadow-lg ring-1 ring-[#d91b2a]/20 transition duration-500 group-hover:scale-[1.02]">
-        <CardPreview
-          compact
-          templateId="template-magazine"
-          message={language === "pt" ? "Feliz aniversário" : "Feliz cumpleaños"}
-          emojiElements={[]}
-          photoDataUrls={[image ?? null, null, null, null]}
-          className="h-full w-full !aspect-auto"
-        />
-      </div>
-    </article>
   );
 }
 function Transformation({

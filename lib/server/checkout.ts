@@ -3,29 +3,39 @@ import { Prisma } from "@prisma/client";
 import type { z } from "zod";
 import { describeProductSelection } from "@/lib/cart";
 import { DELIVERY_METHOD, cardSizeText } from "@/lib/data";
-import { toCartItem } from "./cart";
+import type { CartItem } from "@/lib/store";
+import { cartItemFromInput, toCartItem } from "./cart";
 import { deliveryCents, ensureCatalog, resolveCartLine } from "./catalog";
 import { evaluateDiscount, normalizeDiscountCode } from "./discounts";
 import { CatalogError } from "./errors";
 import { prisma } from "./prisma";
-import type { customerCheckoutSchema } from "./validation";
+import { customerCheckoutSchema, guestCheckoutSchema } from "./validation";
 import { siteUrl } from "./site-url";
 
 type CheckoutInput = z.infer<typeof customerCheckoutSchema>;
 
 export type CheckoutLine = { name: string; quantity: number; unitPriceCents: number };
 
+// The checkout request of a signed-in customer (their stored cart) or of a guest (the cart lines in the
+// request). A signed-in customer always uses their account, even if this browser also has a guest session.
+export function parseCheckoutRequest(body: unknown, buyer: { customer: { id: string } | null }) {
+  if (buyer.customer) return { customerId: buyer.customer.id as string | null, input: customerCheckoutSchema.parse(body) as CheckoutInput, guestItems: undefined as CartItem[] | undefined };
+  const input = guestCheckoutSchema.parse(body);
+  return { customerId: null as string | null, input: input as CheckoutInput, guestItems: input.items.map(cartItemFromInput) };
+}
+
 // Creates a PENDING order (with one PENDING payment for the given provider) from
-// the customer's server-side cart. Every line is re-priced from the database, so
-// edited prices apply and deleted/inactive products cannot be bought.
-export async function createPendingOrder({ customerId, input, idempotencyKey, provider }: { customerId: string; input: CheckoutInput; idempotencyKey: string; provider: "stripe" | "paypal" }) {
+// the customer's server-side cart, or, for a guest checkout (customerId null), from the cart lines sent
+// with the request (already validated by guestCheckoutSchema). Either way every line is re-priced from the
+// database, so edited prices apply and deleted/inactive products cannot be bought.
+export async function createPendingOrder({ customerId, guestItems, input, idempotencyKey, provider }: { customerId: string | null; guestItems?: CartItem[]; input: CheckoutInput; idempotencyKey: string; provider: "stripe" | "paypal" }) {
   await ensureCatalog();
-  const cartLines = await prisma.cartLine.findMany({ where: { customerId, ...(input.cartLineIds?.length ? { id: { in: input.cartLineIds } } : {}) }, orderBy: { createdAt: "asc" } });
+  // A guest has no stored cart lines: their lines exist only in this order (no cartLineIds to clear later).
+  const cartLines = customerId
+    ? (await prisma.cartLine.findMany({ where: { customerId, ...(input.cartLineIds?.length ? { id: { in: input.cartLineIds } } : {}) }, orderBy: { createdAt: "asc" } })).map((line) => ({ line: { id: line.id, quantity: line.quantity }, item: toCartItem(line) }))
+    : (guestItems || []).map((item) => ({ line: { id: item.id, quantity: Math.max(1, Math.min(99, item.quantity)) }, item }));
   if (!cartLines.length) throw new CatalogError("Tu cesta está vacía. Añade un producto antes de pagar.", 400);
-  const priced = await Promise.all(cartLines.map(async (line) => {
-    const item = toCartItem(line);
-    return { line, item, resolved: await resolveCartLine(item) };
-  }));
+  const priced = await Promise.all(cartLines.map(async ({ line, item }) => ({ line, item, resolved: await resolveCartLine(item) })));
   const subtotalCents = priced.reduce((sum, { line, resolved }) => sum + resolved.unitPriceCents * line.quantity, 0);
   // A single delivery option: whatever an old cart line says, new orders use (and pay for) it.
   const deliveryMethod = DELIVERY_METHOD;
@@ -61,7 +71,7 @@ export async function createPendingOrder({ customerId, input, idempotencyKey, pr
       shippingCents,
       discountCents,
       totalCents,
-      cartLineIds: priced.map(({ line }) => line.id) as Prisma.InputJsonValue,
+      ...(customerId ? { cartLineIds: priced.map(({ line }) => line.id) as Prisma.InputJsonValue } : {}),
       shippingAddress,
       items: { create: priced.map((row) => {
         const { line, item, resolved } = row;

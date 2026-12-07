@@ -4,6 +4,7 @@ import { ChangeEvent, useCallback, useEffect, useRef, useState } from "react";
 import { AdminPageHeader, AdminShell } from "@/components/admin";
 import { Icon } from "@/components/icons";
 import { BrandLoader } from "@/components/loading";
+import { CustomerCreationCard } from "@/components/showcase-card";
 import { Spinner, StatusBadge, Toast } from "@/components/site";
 import { uploadErrorMessage, uploadFile } from "@/lib/upload-client";
 import { uploadProblem } from "@/lib/upload-rules";
@@ -84,7 +85,7 @@ export default function AdminHomepageImagesPage() {
     {loadError ? <div role="alert" className="mt-8 flex flex-col items-start gap-3 rounded-2xl border border-[#e4e7ee] bg-white p-6 text-sm font-bold text-[#c94758] sm:flex-row sm:items-center sm:justify-between"><span>{loadError}</span><button type="button" onClick={() => void load()} className="rounded-full border border-[#dfd3cc] px-4 py-2 text-xs font-black text-[#182443]">Retry</button></div>
       : loading ? <section className="mt-8 rounded-2xl border border-[#e4e7ee] bg-white"><BrandLoader label="Loading images…" /></section>
       : <>
-        <p className="mt-6 text-xs font-bold text-[#737b90]">{customCount ? `${customCount} of ${HOMEPAGE_IMAGE_SLOTS.length} images are custom.` : "All images are still the built-in ones."} Use JPG, PNG or WebP up to 10 MB, at the recommended size shown under each section — other shapes are cropped to fit.</p>
+        <p className="mt-6 text-xs font-bold text-[#737b90]">{customCount ? `${customCount} of ${HOMEPAGE_IMAGE_SLOTS.length} images are custom.` : "All images are still the built-in ones."} Use JPG, PNG or WebP up to 10 MB, at the recommended size shown under each section — other shapes are cropped to fit, except Customer creations, which are shown whole.</p>
         {HOMEPAGE_SECTIONS.map((section) => {
           const slots = HOMEPAGE_IMAGE_SLOTS.filter((slot) => slot.section === section.id);
           return <section key={section.id} className="mt-10">
@@ -96,7 +97,10 @@ export default function AdminHomepageImagesPage() {
                 const working = busy === slot.id;
                 return <article key={slot.id} className="overflow-hidden rounded-2xl border border-[#e4e7ee] bg-white">
                   <div className="relative bg-[#f4eee9]" style={{ aspectRatio: `${slot.ratio[0]} / ${slot.ratio[1]}` }}>
-                    {custom || !slot.crop
+                    {slot.whole
+                      // Customer creations: the card as the home page shows it, the whole uploaded image or the built-in design.
+                      ? <div className="h-full overflow-hidden p-[8%]"><CustomerCreationCard id={slot.id} language="es" image={custom} /></div>
+                      : custom || !slot.crop
                       // eslint-disable-next-line @next/next/no-img-element
                       ? <img src={custom || slot.fallback} alt={slot.label} className="h-full w-full object-cover" />
                       : <div role="img" aria-label={slot.label} className="h-full w-full" style={cropStyle(slot)} />}

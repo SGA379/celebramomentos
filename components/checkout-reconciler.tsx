@@ -25,8 +25,10 @@ export function CheckoutReconciler() {
     if (Date.now() - pending.startedAt < 15_000) return;
     running.current = true;
     try {
-      const response = await fetch("/api/orders", { cache: "no-store" });
-      if (!response.ok) return; // not signed in here: try again later
+      // A signed-in customer's orders, or else the orders of this browser's guest checkout (app/api/checkout/guest).
+      let response = await fetch("/api/orders", { cache: "no-store" });
+      if (response.status === 401) response = await fetch("/api/checkout/guest", { cache: "no-store" });
+      if (!response.ok) return; // neither signed in nor a guest checkout here: try again later
       const orders = ((await response.json()).orders || []) as { dbId: string; orderStatus: string }[];
       const order = orders.find((item) => item.dbId === pending.orderId);
       if (order && PAID.has(order.orderStatus)) { dispatch(removeCartItems(pending.itemIds)); forgetCheckout(); return; }

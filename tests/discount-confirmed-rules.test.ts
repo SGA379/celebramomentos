@@ -23,7 +23,8 @@ vi.mock("@/lib/server/catalog", () => ({
   resolveCartLine: async () => ({ unitPriceCents: state.unitCents, productId: null, product: null, productName: "Póster", templateSlug: null, cardSizeSku: null }),
   deliveryCents: async () => state.shippingCents,
 }));
-vi.mock("@/lib/server/auth", () => ({ requireCustomer: async () => ({ error: null, customer: { id: "c1" } }) }));
+// Signed in as customer c1, as before; who may act on an order (canAccessOrder) is the real rule.
+vi.mock("@/lib/server/auth", async (original) => ({ ...(await original<typeof import("@/lib/server/auth")>()), getCheckoutBuyer: async () => ({ customer: { id: "c1" }, guest: null }) }));
 vi.mock("@/lib/server/stripe-customer", () => ({ stripeCustomerFor: async () => "cus_1" }));
 vi.mock("@/lib/server/stripe", () => ({ assertStripeConfigured: () => undefined, stripe: {
   coupons: { create: async (data: Record<string, any>) => { state.coupon = data; return { id: "co_1" }; }, del: async () => ({}) },

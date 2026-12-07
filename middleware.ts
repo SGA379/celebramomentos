@@ -31,16 +31,14 @@ export async function middleware(request: NextRequest) {
     return NextResponse.redirect(login);
   }
 
-  const needsCustomer = pathname.startsWith("/api/cart") || pathname.startsWith("/api/orders") || pathname === "/checkout" || pathname.startsWith("/checkout/");
-  if (needsCustomer && pathname.startsWith("/checkout/success")) return NextResponse.next();
+  // The account cart and order history need a signed-in customer. The checkout pages do not: a visitor can
+  // sign in or buy as a guest there, and every checkout API checks who may act on an order itself
+  // (lib/server/auth.ts: the order's account, or the guest session that created it).
+  const needsCustomer = pathname.startsWith("/api/cart") || pathname.startsWith("/api/orders");
   if (needsCustomer && !(await validToken(request.cookies.get(CUSTOMER_COOKIE)?.value, "customer"))) {
-    if (pathname.startsWith("/api/")) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-    const login = new URL("/account", request.url);
-    // Keep the query (e.g. PayPal's ?token=) so the customer lands back on the same step after signing in.
-    login.searchParams.set("returnTo", pathname + request.nextUrl.search);
-    return NextResponse.redirect(login);
+    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
   return NextResponse.next();
 }
 
-export const config = { matcher: ["/admin/:path*", "/api/admin/:path*", "/checkout", "/checkout/:path*", "/api/cart", "/api/cart/:path*", "/api/orders", "/api/orders/:path*"] };
+export const config = { matcher: ["/admin/:path*", "/api/admin/:path*", "/api/cart", "/api/cart/:path*", "/api/orders", "/api/orders/:path*"] };

@@ -6,11 +6,9 @@ import { useRouter } from "next/navigation";
 import { useDispatch, useSelector } from "react-redux";
 import { Icon } from "@/components/icons";
 import { LoadingButton, holdWhileNavigating } from "@/components/loading-button";
-import { AuthRequiredModal, PageIntro, SiteFooter, SiteHeader } from "@/components/site";
+import { PageIntro, SiteFooter, SiteHeader } from "@/components/site";
 import { MAGNET_SAMPLE_PHOTOS } from "@/lib/data";
-import { getSessionUser } from "@/lib/client-session";
 import { captureStudioPreview } from "@/lib/capture-preview";
-import { savePendingCartItem } from "@/lib/pending-cart";
 import { trackPixel } from "@/lib/meta-pixel";
 import { CROP_LIMITS, DEFAULT_CROP, cropRect, mmToPx, normalizeCrop, normalizeMugCrops, type ImageCrop, type MugCrops } from "@/lib/crop";
 import { studioPhotoTarget, unavailableCombination } from "@/lib/pod/catalog";
@@ -137,7 +135,6 @@ function useStudioCart(kind: StudioProductKind) {
   const delivery = useSelector((state: RootState) => state.cart.card.delivery);
   const [editId, setEditId] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
-  const [authPrompt, setAuthPrompt] = useState(false);
 
   useEffect(() => { setEditId(new URLSearchParams(window.location.search).get("edit")); }, []);
   const editingItem = editId ? items.find((item) => item.id === editId && item.product?.productKind === kind) : undefined;
@@ -152,14 +149,8 @@ function useStudioCart(kind: StudioProductKind) {
       // The studio's own picture of the finished design, kept with the item for the cart and order pages.
       const preview = await captureStudioPreview();
       const draft = { id: editingItem?.id, quantity: editingItem?.quantity, product: { ...product, preview }, card: { ...defaultCardCustomization(), delivery } };
-      const user = await getSessionUser({ refresh: true });
-      if (!user) {
-        // Adding needs an account: keep the finished design (photos, options, quantity) so it is
-        // added to the cart automatically after login (components/pending-cart-resumer.tsx).
-        await savePendingCartItem(draft).catch((reason) => console.error("[celebra] the design could not be saved before login", reason));
-        setAuthPrompt(true);
-        return;
-      }
+      // No account needed: a guest's cart is kept in this browser and merged into their account if they sign
+      // in later (components/cart-synchronizer.tsx); they can also pay as a guest (app/checkout/page.tsx).
       if (!editingItem) trackPixel("AddToCart", { content_ids: [product.productId], content_name: product.name, content_type: "product", currency: "EUR", value: product.priceCents / 100, contents: [{ id: product.productId, quantity: 1 }] });
       dispatch(saveCartItem(draft));
       router.push("/cart");
@@ -171,7 +162,7 @@ function useStudioCart(kind: StudioProductKind) {
     }
   };
 
-  return { editing: editingItem?.product ?? undefined, addToCart, adding, authPrompt, closeAuthPrompt: () => setAuthPrompt(false) };
+  return { editing: editingItem?.product ?? undefined, addToCart, adding };
 }
 
 // Short required lists start on their first choice; long ones (phone models)
@@ -344,10 +335,10 @@ function CatalogControls({ studio, es, sizeLabel, variantName, hideOption }: { s
   </div>;
 }
 
-type StudioAction = { label: string; busy: boolean; disabled?: boolean; hint?: string; onClick: (more?: Partial<CatalogSelection>) => unknown; authPrompt: boolean; onCloseAuth: () => void; returnTo: string; photos: (string | null)[]; printFile: PrintFile | null; printFileAt?: (index: number) => PrintFile | null; zoom?: number; options: Record<string, string> };
+type StudioAction = { label: string; busy: boolean; disabled?: boolean; hint?: string; onClick: (more?: Partial<CatalogSelection>) => unknown; photos: (string | null)[]; printFile: PrintFile | null; printFileAt?: (index: number) => PrintFile | null; zoom?: number; options: Record<string, string> };
 
 // Add-to-cart action for the selected product.
-function catalogAction(studio: StudioCatalog, cart: ReturnType<typeof useStudioCart>, es: boolean, photos: (string | null)[], studioOptions: Record<string, string>, returnTo: string, extra: { selection?: Partial<CatalogSelection>; hint?: string; printFile?: PrintFile | null; printFileAt?: (index: number) => PrintFile | null; zoom?: number } = {}): StudioAction | undefined {
+function catalogAction(studio: StudioCatalog, cart: ReturnType<typeof useStudioCart>, es: boolean, photos: (string | null)[], studioOptions: Record<string, string>, extra: { selection?: Partial<CatalogSelection>; hint?: string; printFile?: PrintFile | null; printFileAt?: (index: number) => PrintFile | null; zoom?: number } = {}): StudioAction | undefined {
   if (!studio.selected) return undefined;
   // Only the required slots count (a calendar's optional cover, photos[12], is not one of its 12 months).
   const missingPhotos = Math.max(0, studio.photoCount - photos.slice(0, studio.photoCount).filter(Boolean).length);
@@ -363,10 +354,6 @@ function catalogAction(studio: StudioCatalog, cart: ReturnType<typeof useStudioC
     hint,
     // `more`: what StudioShell adds (the customer's photo-quality confirmation).
     onClick: (more = {}) => { const selection = studio.toSelection(photos, studioOptions, { ...extra.selection, ...more }); return selection ? cart.addToCart(selection) : undefined; },
-    authPrompt: cart.authPrompt,
-    onCloseAuth: cart.closeAuthPrompt,
-    // The design is saved before login and restored into the cart, so login returns to the cart.
-    returnTo: cart.authPrompt ? "/cart" : returnTo,
     // Checked in StudioShell: a photo too small for its print file cannot be ordered, and a small one
     // only after the customer confirms.
     photos,
@@ -452,7 +439,7 @@ function StudioShell({
 )}
     <div className="mt-10 grid gap-7 lg:grid-cols-[.78fr_1.22fr] lg:items-start"><section className="order-2 rounded-[24px] border border-[#eadfd8] bg-white p-5 sm:p-7 lg:order-1">
       <div className="flex items-center justify-between border-b border-[#eadfd8] pb-5"><div><p className="text-[10px] font-black uppercase tracking-[.16em] text-[#ee5264]">{es ? "TUS OPCIONES" : "AS TUAS OPÇÕES"}</p>
-        <h2 className="mt-1 text-lg font-black">{optionsTitle ?? (es ? "Hazlo a tu manera" : "Faz à tua maneira")}</h2></div><span className="rounded-full bg-[#fff0e8] px-3 py-1.5 text-xs font-black text-[#ee5264]">{catalogPriceChip(studio, es)}</span></div><CatalogControls studio={studio} es={es} sizeLabel={sizeLabel} variantName={variantName} hideOption={hideOption} />{studio.selected && controls}<div className="mt-7 border-t border-[#eadfd8] pt-5">{action ? <>{qualityConfirm}<LoadingButton onClick={() => action.onClick()} loading={action.busy} disabled={action.disabled} loadingLabel={action.label} errorMessage={es ? "No se pudo añadir el producto a la cesta. Inténtalo de nuevo." : "Não foi possível adicionar o produto ao carrinho. Tenta novamente."} className="focus-ring flex w-full items-center justify-center gap-2 rounded-full bg-[#ee5264] px-5 py-3.5 text-sm font-black text-white transition hover:bg-[#d83d54] disabled:cursor-not-allowed disabled:opacity-60">{action.label} <Icon name="arrow" size={16} /></LoadingButton>{action.hint && <p className="mt-3 text-center text-[11px] font-bold text-[#9297a4]">{action.hint}</p>}</> : <button type="button" disabled className="flex w-full cursor-not-allowed items-center justify-center gap-2 rounded-full bg-[#ee5264] px-5 py-3.5 text-sm font-black text-white opacity-50">{es ? "Añadir a la cesta" : "Adicionar ao carrinho"}</button>}</div></section><section className="order-1 rounded-[26px] bg-[#f5ece5] p-4 sm:p-8 lg:sticky lg:top-28 lg:order-2"><div className="mb-5 flex items-center justify-between"><span className="text-[10px] uppercase tracking-[.18em] text-[#7b7180]">{es ? "VISTA PREVIA" : "PRÉ-VISUALIZAÇÃO"}</span><span className="flex items-center gap-1.5 text-[11px] font-bold text-[#59627b]"><Icon name="check" size={13} /> {es ? "Se actualiza al instante" : "Atualiza de imediato"}</span></div><div data-studio-preview>{preview}</div></section></div><div className="mt-8 text-center"><Link href="/#categories" className="text-xs font-black text-[#737b90] underline underline-offset-4 hover:text-[#ee5264]">← {es ? "Volver a todos los productos" : "Voltar a todos os produtos"}</Link></div></div></main>{studio.catalog.products.length > 1 && <PublishedProducts catalog={studio.catalog} title={catalogTitle} es={es} selectedId={studio.selected?.id} onSelect={(product) => studio.select(product)} />}<SiteFooter />{action?.authPrompt && <AuthRequiredModal returnTo={action.returnTo} onClose={action.onCloseAuth} isPortuguese={!es} />}</>;
+        <h2 className="mt-1 text-lg font-black">{optionsTitle ?? (es ? "Hazlo a tu manera" : "Faz à tua maneira")}</h2></div><span className="rounded-full bg-[#fff0e8] px-3 py-1.5 text-xs font-black text-[#ee5264]">{catalogPriceChip(studio, es)}</span></div><CatalogControls studio={studio} es={es} sizeLabel={sizeLabel} variantName={variantName} hideOption={hideOption} />{studio.selected && controls}<div className="mt-7 border-t border-[#eadfd8] pt-5">{action ? <>{qualityConfirm}<LoadingButton onClick={() => action.onClick()} loading={action.busy} disabled={action.disabled} loadingLabel={action.label} errorMessage={es ? "No se pudo añadir el producto a la cesta. Inténtalo de nuevo." : "Não foi possível adicionar o produto ao carrinho. Tenta novamente."} className="focus-ring flex w-full items-center justify-center gap-2 rounded-full bg-[#ee5264] px-5 py-3.5 text-sm font-black text-white transition hover:bg-[#d83d54] disabled:cursor-not-allowed disabled:opacity-60">{action.label} <Icon name="arrow" size={16} /></LoadingButton>{action.hint && <p className="mt-3 text-center text-[11px] font-bold text-[#9297a4]">{action.hint}</p>}</> : <button type="button" disabled className="flex w-full cursor-not-allowed items-center justify-center gap-2 rounded-full bg-[#ee5264] px-5 py-3.5 text-sm font-black text-white opacity-50">{es ? "Añadir a la cesta" : "Adicionar ao carrinho"}</button>}</div></section><section className="order-1 rounded-[26px] bg-[#f5ece5] p-4 sm:p-8 lg:sticky lg:top-28 lg:order-2"><div className="mb-5 flex items-center justify-between"><span className="text-[10px] uppercase tracking-[.18em] text-[#7b7180]">{es ? "VISTA PREVIA" : "PRÉ-VISUALIZAÇÃO"}</span><span className="flex items-center gap-1.5 text-[11px] font-bold text-[#59627b]"><Icon name="check" size={13} /> {es ? "Se actualiza al instante" : "Atualiza de imediato"}</span></div><div data-studio-preview>{preview}</div></section></div><div className="mt-8 text-center"><Link href="/#categories" className="text-xs font-black text-[#737b90] underline underline-offset-4 hover:text-[#ee5264]">← {es ? "Volver a todos los productos" : "Voltar a todos os produtos"}</Link></div></div></main>{studio.catalog.products.length > 1 && <PublishedProducts catalog={studio.catalog} title={catalogTitle} es={es} selectedId={studio.selected?.id} onSelect={(product) => studio.select(product)} />}<SiteFooter /></>;
 }
 
 // Restores a cart line opened with ?edit=<id>.
@@ -541,7 +528,7 @@ export function CalendarStudio() {
       <div className="p-4 sm:p-6"><div className="flex items-end justify-between border-b border-[#182443] pb-3"><h3 className="serif text-2xl font-bold uppercase sm:text-3xl">{monthNames[month]}</h3><span className="text-[10px] font-black">{year}</span></div><div className="mt-3 grid grid-cols-7 gap-px bg-[#eadfd8]">{Array.from({ length: 42 }).map((_, index) => { const day = index - offset + 1; return <span key={index} className="flex aspect-square items-start justify-end bg-white p-1 text-[7px] text-[#59627b]">{day >= 1 && day <= days ? day : ""}</span>; })}</div></div></div>;
   const preview = <div className="mx-auto max-w-[560px]">{page}
     <div className="mt-4 flex flex-wrap justify-center gap-1.5">{order.map((index) => { const name = index === CALENDAR_COVER_INDEX ? coverLabel : monthNames[index].slice(0, 3); return <button key={index} type="button" onClick={() => setSlot(index)} aria-pressed={slot === index} className={`rounded-full px-2.5 py-1 text-[9px] font-black uppercase ${slot === index ? "bg-[#182443] text-white" : photos[index] ? "bg-[#e8f5ed] text-[#24714b]" : "bg-white text-[#9297a4]"}`}>{name}{photos[index] ? " ✓" : ""}</button>; })}</div></div>;
-  return <StudioShell eyebrow={es ? "CALENDARIOS PERSONALIZADOS" : "CALENDÁRIOS PERSONALIZADOS"} title={es ? "Un año lleno de los tuyos" : "Um ano cheio dos teus"} body={es ? "Haz tu propio calendario: elige el tamaño, añade una portada y una fotografía para cada mes del año." : "Escolhe o tamanho, adiciona uma capa e uma fotografia para cada mês do ano."} detail={es ? "Crea un calendario familiar personalizado con una fotografía para cada mes y una portada a tu elección, en tamaño A4 o A3." : undefined} controls={controls} preview={preview} es={es} studio={studio} catalogTitle={es ? "Calendarios disponibles" : "Calendários disponíveis"} action={catalogAction(studio, cart, es, photos, {}, "/calendars", { printFileAt })} 
+  return <StudioShell eyebrow={es ? "CALENDARIOS PERSONALIZADOS" : "CALENDÁRIOS PERSONALIZADOS"} title={es ? "Un año lleno de los tuyos" : "Um ano cheio dos teus"} body={es ? "Haz tu propio calendario: elige el tamaño, añade una portada y una fotografía para cada mes del año." : "Escolhe o tamanho, adiciona uma capa e uma fotografia para cada mês do ano."} detail={es ? "Crea un calendario familiar personalizado con una fotografía para cada mes y una portada a tu elección, en tamaño A4 o A3." : undefined} controls={controls} preview={preview} es={es} studio={studio} catalogTitle={es ? "Calendarios disponibles" : "Calendários disponíveis"} action={catalogAction(studio, cart, es, photos, {}, { printFileAt })} 
    
 internalLinks={
   <p>
@@ -596,7 +583,7 @@ export function WallArtStudio() {
       {studio.variant && <span className="absolute bottom-3 left-1/2 z-20 -translate-x-1/2 rounded-full bg-white/90 px-3 py-1 text-[11px] font-black text-[#182443] shadow-sm">{studio.variant.name}</span>}
     </div>
   );
-  return <StudioShell eyebrow={es ? "ARTE DE PARED PERSONALIZADO" : "ARTE DE PAREDE PERSONALIZADA"} title={es ? "Tus recuerdos convertidos en arte" : "As tuas memórias transformadas em arte"} body={es ? "Póster de papel mate clásico con colgador de madera. Elige el tamaño, el colgador y la orientación, y sube tu foto." : "Poster em papel mate clássico com suporte de madeira. Escolhe o tamanho, o suporte e a orientação, e carrega a tua foto."} controls={controls} preview={preview} es={es} studio={studio} catalogTitle={es ? "Más arte de pared" : "Mais arte de parede"} optionsTitle={es ? "Hazlo a tu manera: tu póster personalizado con foto" : undefined} action={catalogAction(studio, cart, es, [photo], {}, "/wall-art")} />;
+  return <StudioShell eyebrow={es ? "ARTE DE PARED PERSONALIZADO" : "ARTE DE PAREDE PERSONALIZADA"} title={es ? "Tus recuerdos convertidos en arte" : "As tuas memórias transformadas em arte"} body={es ? "Póster de papel mate clásico con colgador de madera. Elige el tamaño, el colgador y la orientación, y sube tu foto." : "Poster em papel mate clássico com suporte de madeira. Escolhe o tamanho, o suporte e a orientação, e carrega a tua foto."} controls={controls} preview={preview} es={es} studio={studio} catalogTitle={es ? "Más arte de pared" : "Mais arte de parede"} optionsTitle={es ? "Hazlo a tu manera: tu póster personalizado con foto" : undefined} action={catalogAction(studio, cart, es, [photo], {})} />;
 }
 
 // ── Magnets (Prodigi, rectangular 7.6 × 5.1 cm) ──────────────────────────────
@@ -631,7 +618,7 @@ export function MagnetsStudio() {
     </div>
   );
   return <StudioShell eyebrow={es ? "IMANES PERSONALIZADOS" : "ÍMANES PERSONALIZADOS"} title={es ? "Recuerdos que siempre tienes a la vista" : "Memórias sempre à vista"} body={es ? "Imanes de fotos para nevera de 7,6 × 5,1 cm. Elige cuántos quieres y sube una foto para cada uno." : "Ímanes retangulares de 7,6 × 5,1 cm. Escolhe quantos queres e carrega uma foto para cada um."} detail={es ? "Crea imanes de fotos para nevera con tus mejores recuerdos y elige cuántos quieres: 1, 3, 5 o 10 imanes." : undefined} controls={controls} preview={preview} es={es} studio={studio} catalogTitle={es ? "Más imanes" : "Mais ímanes"} sizeLabel={es ? "Cantidad de imanes" : "Quantidade de ímanes"} variantName={(variant) => (variant.photoCount ? `${variant.photoCount} ${variant.photoCount === 1 ? (es ? "imán" : "íman") : (es ? "imanes" : "ímanes")}` : variant.name)} 
-action={catalogAction(studio, cart, es, photos.slice(0, count), {}, "/magnets")}
+action={catalogAction(studio, cart, es, photos.slice(0, count), {})}
 internalLinks={
   <p>
     {es ? (
@@ -931,7 +918,7 @@ export function PhoneCaseStudio() {
       <p className={`rounded-full px-4 py-2 text-sm font-black shadow-sm ${modelName ? "bg-white text-[#182443]" : "bg-white/60 text-[#9297a4]"}`}>{modelName ? [modelName, caseName].filter(Boolean).join(" · ") : (es ? "Elige tu modelo de móvil" : "Escolhe o teu modelo de telemóvel")}</p>
     </div>
   );
-  const action = catalogAction(studio, cart, es, [photo], {}, "/phone-cases", { hint, printFile, zoom: crop.zoom, selection: printeers && modelRef ? { printeers: { productReference: modelRef, crop } } : {} });
+  const action = catalogAction(studio, cart, es, [photo], {}, { hint, printFile, zoom: crop.zoom, selection: printeers && modelRef ? { printeers: { productReference: modelRef, crop } } : {} });
   return <StudioShell eyebrow={es ? "FUNDAS DE MÓVIL PERSONALIZADAS" : "CAPAS DE TELEMÓVEL PERSONALIZADAS"} title={es ? "Tu funda a medida para tu móvil" : "A tua capa à medida para o teu telemóvel"} body={es ? "Diseña tu funda de móvil o carcasa personalizada con foto: elige el tipo de funda y tu modelo, y sube tu fotografía." : "Escolhe o tipo de capa e o teu modelo de telemóvel, e carrega a tua fotografia."} detail={es ? "Elige entre funda rígida, funda transparente flexible o funda cartera, y crea tu carcasa personalizada con foto para tu modelo de móvil." : undefined} controls={controls} preview={preview} es={es} studio={studio} catalogTitle={es ? "Más fundas" : "Mais capas"} sizeLabel={es ? "Tipo de funda" : "Tipo de capa"} hideOption={(option) => MODEL_OPTION.test(option.name) || MODEL_OPTION.test(option.key)} action={action} />;
 }
 
@@ -1050,7 +1037,7 @@ export function MugStudio() {
       <p className="mt-7 text-center text-xs font-bold text-[#737b90]">{es ? "Taza de cerámica · Una imagen independiente en cada lado" : "Caneca de cerâmica · Uma imagem independente em cada lado"}</p>
     </div>
   );
-  return <StudioShell eyebrow={es ? "TAZAS PERSONALIZADAS" : "CANECAS PERSONALIZADAS"} title={es ? "Empieza cada mañana con tus mejores recuerdos" : "Começa cada manhã com as tuas melhores memórias"} body={es ? "Compra online tazas personalizadas de cerámica con asa e interior de color. Elige el tamaño y el color, y añade una imagen frontal y otra trasera." : "Caneca de cerâmica com asa e interior de cor. Escolhe o tamanho e a cor, e adiciona uma imagem frontal e outra traseira."} detail={es ? "Compra tazas personalizadas online: elige el tamaño, el color del asa y del interior, y añade una imagen en la parte frontal y otra en la trasera." : undefined} controls={controls} preview={preview} es={es} studio={studio} catalogTitle={es ? "Más tazas" : "Mais canecas"} action={catalogAction(studio, cart, es, photos, adminColors ? {} : { color: MUG_COLORS[color].es }, "/mugs", { printFile: facePrintFile, zoom: Math.max(mugCrops.front.zoom, mugCrops.back.zoom), hint: backHint, selection: { crop: mugCrops.front, mugCrops } })} 
+  return <StudioShell eyebrow={es ? "TAZAS PERSONALIZADAS" : "CANECAS PERSONALIZADAS"} title={es ? "Empieza cada mañana con tus mejores recuerdos" : "Começa cada manhã com as tuas melhores memórias"} body={es ? "Compra online tazas personalizadas de cerámica con asa e interior de color. Elige el tamaño y el color, y añade una imagen frontal y otra trasera." : "Caneca de cerâmica com asa e interior de cor. Escolhe o tamanho e a cor, e adiciona uma imagem frontal e outra traseira."} detail={es ? "Compra tazas personalizadas online: elige el tamaño, el color del asa y del interior, y añade una imagen en la parte frontal y otra en la trasera." : undefined} controls={controls} preview={preview} es={es} studio={studio} catalogTitle={es ? "Más tazas" : "Mais canecas"} action={catalogAction(studio, cart, es, photos, adminColors ? {} : { color: MUG_COLORS[color].es }, { printFile: facePrintFile, zoom: Math.max(mugCrops.front.zoom, mugCrops.back.zoom), hint: backHint, selection: { crop: mugCrops.front, mugCrops } })} 
            
 internalLinks={
   <p>

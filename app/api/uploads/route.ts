@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from "crypto";
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
-import { requireAdmin, getCustomerSession } from "@/lib/server/auth";
+import { requireAdmin, getCustomerSession, getGuestSession } from "@/lib/server/auth";
 import { handleApiError, jsonError } from "@/lib/server/http";
 import { cloudinaryFolder, cloudinaryObjectKey, uploadImageToCloudinary } from "@/lib/server/cloudinary";
 import { prisma } from "@/lib/server/prisma";
@@ -36,9 +36,11 @@ export async function POST(request: NextRequest) {
 
     const admin = await requireAdmin(["OWNER", "ADMIN", "EDITOR"]);
     const customer = await getCustomerSession();
+    // A guest checkout (lib/server/auth.ts) uploads the photos of the order it is paying for, and nothing else.
+    const guest = customer || !admin.error ? null : await getGuestSession();
     if ((input.kind === "PRODUCT_IMAGE" || input.kind === "TEMPLATE_IMAGE" || input.kind === "BANNER" || input.kind === "PRINT_FILE") && admin.error) return admin.error;
     if (input.mimeType === "application/pdf" && input.kind !== "PRINT_FILE") return jsonError("PDF files are only accepted as print files", 400);
-    if (input.kind === "CUSTOMER_UPLOAD" && !customer && admin.error) return jsonError("Your session has expired. Sign in again to upload photos.", 401);
+    if (admin.error && !customer && !(guest && input.kind === "CUSTOMER_UPLOAD")) return jsonError("Your session has expired. Sign in again to upload photos.", 401);
 
     const body = Buffer.from(await file.arrayBuffer());
     // The bytes must really be the declared type, so a renamed or damaged file gets a clear answer.
@@ -46,7 +48,7 @@ export async function POST(request: NextRequest) {
 
     // A retried request (same uploadId from the same person) maps to the same file: it is not uploaded twice.
     // The id is hashed with the uploader so nobody can target another person's file.
-    const owner = admin.admin?.id ? `admin:${admin.admin.id}` : `customer:${customer!.id}`;
+    const owner = admin.admin?.id ? `admin:${admin.admin.id}` : customer ? `customer:${customer.id}` : `guest:${guest!.id}`;
     const publicId = uploadId.data ? createHash("sha256").update(`${owner}:${uploadId.data}`).digest("hex").slice(0, 32) : randomUUID();
     const objectKey = cloudinaryObjectKey(`${cloudinaryFolder(input.kind)}/${publicId}`);
     if (uploadId.data) {
