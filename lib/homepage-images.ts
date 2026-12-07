@@ -15,14 +15,17 @@ export const HOMEPAGE_SECTIONS: readonly { id: HomepageSectionId; title: string;
   { id: "moments", title: "Moments", where: "“Hecho para emocionar” / “Feito para emocionar” (Handmade to move) — one photo per occasion; the title sits at the bottom." },
   { id: "inspire", title: "Gift ideas", where: "“Inspírate” / “Inspira-te” (Get inspired) — three tall cards with the title at the bottom." },
   { id: "transformations", title: "Before and after", where: "“Tu foto. Tus palabras. Tu historia.” — each pair shows the customer's photo and the finished product." },
-  { id: "made", title: "Customer creations", where: "“Hecho por vosotros” / “Feito por vocês” — the photo inside each example card (the card frame, text and stickers stay as they are)." },
+  { id: "made", title: "Customer creations", where: "“Hecho por vosotros” / “Feito por vocês” — an uploaded image replaces the whole example card and is shown complete, exactly as uploaded (no frame, text or stickers are added). Without one, the card shows its built-in design." },
 ];
 
 type Ratio = readonly [number, number];
 
 // `crop`: the built-in image is a part of a larger picture, so the admin
 // preview shows that part instead of the whole file.
-const slot = <const Id extends string>(id: Id, section: HomepageSectionId, label: string, fallback: string, ratio: Ratio, size: string, crop = false) => ({ id, section, label, fallback, ratio, size, crop });
+const slot = <const Id extends string>(id: Id, section: HomepageSectionId, label: string, fallback: string, ratio: Ratio, size: string, crop = false) => ({ id, section, label, fallback, ratio, size, crop, whole: false as const });
+// A Customer creations card: an uploaded image is the whole card, shown uncropped (components/showcase-card.tsx);
+// without one the card shows its built-in design, of which `fallback` is only the photo.
+const card = <const Id extends string>(id: Id, label: string, fallback: string) => ({ id, section: "made" as HomepageSectionId, label, fallback, ratio: [78, 100] as Ratio, size: "1170 × 1500 px (portrait, the card's shape) — other shapes are shown whole, not cropped", crop: false, whole: true as const });
 
 export const HOMEPAGE_IMAGE_SLOTS = [
   slot("hero", "hero", "Hero banner", "/images/hero-products-overview.jpg", [3, 2], "1500 × 1000 px (3:2)"),
@@ -53,10 +56,10 @@ export const HOMEPAGE_IMAGE_SLOTS = [
   slot("transform.card-before", "transformations", "Card · customer photo", "/images/birthday-celebration.png", [1, 1], "800 × 800 px (square)"),
   slot("transform.card-after", "transformations", "Card · finished product", "/images/uVWMM.jpg", [1, 1], "800 × 800 px (square)"),
 
-  slot("made.graduation", "made", "Floral birthday card · photo", "/images/graduation-celebration.png", [1, 1], "800 × 800 px (square)"),
+  card("made.graduation", "Floral birthday card · full card image", "/images/graduation-celebration.png"),
   // The id stays "made.romantic" so images uploaded before the frame changed are kept.
-  slot("made.romantic", "made", "Birthday frame card · photo", "/images/romantic-couple.png", [1, 1], "800 × 800 px (square)"),
-  slot("made.magazine", "made", "Magazine card · cover photo", "/images/roberto-match-contact-sheet.png", [148, 100], "1200 × 810 px (landscape)", true),
+  card("made.romantic", "Birthday frame card · full card image", "/images/romantic-couple.png"),
+  card("made.magazine", "Magazine card · full card image", "/images/roberto-match-contact-sheet.png"),
 ] as const;
 
 export type HomepageImageSlot = (typeof HOMEPAGE_IMAGE_SLOTS)[number];

@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const { store, fake } = vi.hoisted(() => {
   type Row = Record<string, any>;
-  const store = { assets: [] as Row[], admin: null as Row | null, customer: null as Row | null, cloudinary: [] as Row[], answers: [] as (() => Response)[] };
+  const store = { assets: [] as Row[], admin: null as Row | null, customer: null as Row | null, guest: null as Row | null, cloudinary: [] as Row[], answers: [] as (() => Response)[] };
   const fake: Row = {
     asset: {
       findUnique: async ({ where }: Row) => store.assets.find((row) => row.objectKey === where.objectKey) ?? null,
@@ -17,6 +17,7 @@ vi.mock("@/lib/server/prisma", () => ({ prisma: fake }));
 vi.mock("@/lib/server/auth", () => ({
   requireAdmin: async () => (store.admin ? { error: null, admin: store.admin } : { error: NextResponse.json({ error: "Unauthorized" }, { status: 401 }), admin: null }),
   getCustomerSession: async () => store.customer,
+  getGuestSession: async () => store.guest,
 }));
 
 import { POST } from "@/app/api/uploads/route";
@@ -40,7 +41,7 @@ const send = async (body: FormData) => {
 
 beforeEach(() => {
   process.env.CLOUDINARY_CLOUD_NAME = "demo"; process.env.CLOUDINARY_API_KEY = "key"; process.env.CLOUDINARY_API_SECRET = "secret";
-  store.assets = []; store.admin = null; store.customer = { id: "cust1" }; store.cloudinary = []; store.answers = [];
+  store.assets = []; store.admin = null; store.customer = { id: "cust1" }; store.guest = null; store.cloudinary = []; store.answers = [];
   vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
     const sent = init.body as FormData;
     store.cloudinary.push({ url, publicId: sent.get("public_id"), overwrite: sent.get("overwrite") });
@@ -102,7 +103,31 @@ describe("/api/uploads", () => {
     store.customer = null;
     expect((await send(form({}))).status).toBe(401);
     expect((await send(form({ kind: "PRODUCT_IMAGE" }))).status).toBe(401);
+    // An upload kind meant for nobody in particular used to crash (500) without a session: now a clean 401.
+    expect((await send(form({ kind: "OTHER" }))).status).toBe(401);
     expect(store.cloudinary).toHaveLength(0);
+  });
+
+  it("a guest checkout uploads its order photos, and nothing else", async () => {
+    store.customer = null; store.guest = { id: "guest-1", orderIds: [] };
+    store.answers = [ok("customer-uploads/g1")];
+    expect((await send(form({}))).status).toBe(201);
+    expect((await send(form({ kind: "OTHER" }))).status).toBe(401);
+    expect((await send(form({ kind: "PRODUCT_IMAGE" }))).status).toBe(401);
+    expect((await send(form({ kind: "BANNER" }))).status).toBe(401);
+    expect(store.cloudinary).toHaveLength(1);
+  });
+
+  it("the same upload id from a guest and from a customer never lands on the same file", async () => {
+    const uploadId = "0b9b6c3e-8c1e-4c5e-9a55-9f3a3b1d2c4e";
+    store.answers = [ok("customer-uploads/a"), ok("customer-uploads/b")];
+    store.customer = null; store.guest = { id: "guest-1", orderIds: [] };
+    const asGuest = await send(form({ uploadId }));
+    store.customer = { id: "cust1" }; store.guest = null;
+    const asCustomer = await send(form({ uploadId }));
+    expect(asGuest.status).toBe(201); expect(asCustomer.status).toBe(201);
+    expect(asCustomer.body.reused).toBeUndefined();
+    expect(store.cloudinary).toHaveLength(2);
   });
 
   it("a retried request with the same upload id returns the same asset without uploading again", async () => {

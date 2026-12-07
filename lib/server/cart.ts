@@ -1,6 +1,8 @@
 import { Prisma } from "@prisma/client";
 import { createHash } from "crypto";
+import type { z } from "zod";
 import type { CartItem } from "@/lib/store";
+import type { cartLineSchema } from "./validation";
 import { prisma } from "./prisma";
 import { ensureCatalog, resolveCartLine, type ResolvedCartLine } from "./catalog";
 
@@ -21,6 +23,19 @@ export function toCartItem(line: { id: string; quantity: number; productId?: str
     productName: payload.productName ?? null,
     // Retired extras (stickers, envelope text, gift packaging) in older payloads are ignored.
     card: payload.card as CartItem["card"],
+  };
+}
+
+// A cart line as validated by cartLineSchema (the cart API, the guest merge at login and guest checkout).
+export function cartItemFromInput(input: z.infer<typeof cartLineSchema>): CartItem {
+  return {
+    id: input.id || "",
+    quantity: input.quantity,
+    productId: input.productId || null,
+    product: input.product ?? null,
+    productPriceCents: input.productPriceCents ?? null,
+    productName: input.productName ?? null,
+    card: input.card as CartItem["card"],
   };
 }
 

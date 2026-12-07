@@ -1,7 +1,5 @@
 "use client";
 
-import { getSessionUser } from "@/lib/client-session";
-import { savePendingCartItem } from "@/lib/pending-cart";
 import { trackPixel } from "@/lib/meta-pixel";
 import { useRouter } from "next/navigation";
 import { ChangeEvent, useEffect, useRef, useState } from "react";
@@ -12,7 +10,7 @@ import { Icon } from "@/components/icons";
 import { PostcardPreviewWindow, PostcardSideView, type PostcardSide } from "@/components/postcard-preview";
 import { magazineHeadline, magazineSubheadline, magazineInsideLeft, magazineInsideRight } from "@/components/magazine-card";
 import { LoadingButton, holdWhileNavigating } from "@/components/loading-button";
-import { AuthRequiredModal, PageIntro, Price, SiteFooter, SiteHeader, Toast } from "@/components/site";
+import { PageIntro, Price, SiteFooter, SiteHeader, Toast } from "@/components/site";
 import { CARD_SIZES, DEFAULT_CARD_SIZE, cardSizeText, designCategories, frames, resolveFrame, templates } from "@/lib/data";
 import { usePublicSettings } from "@/lib/public-settings";
 import { MAX_UPLOAD_MB, UPLOAD_ACCEPT, UPLOAD_FORMATS, prepareUpload } from "@/lib/image-guide";
@@ -75,13 +73,11 @@ export default function CustomizePage() {
   const [uploadIndex, setUploadIndex] = useState(0);
   const [selectedEmojiId, setSelectedEmojiId] = useState<string | null>(cart.card.emojiElements[0]?.id || null);
   const [toast, setToast] = useState("");
-  const [authPrompt, setAuthPrompt] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
   const [editItemId, setEditItemId] = useState<string | null>(null);
   const [pendingTemplateId, setPendingTemplateId] = useState<string | null>(null);
   const [selectedProductId, setSelectedProductId] = useState<string | null>(null);
   const [cardProduct, setCardProduct] = useState<{ id: string; name: string; priceCents: number } | null>(null);
-  const [authChecked, setAuthChecked] = useState(false);
   const [addingToCart, setAddingToCart] = useState(false);
   const { settings } = usePublicSettings();
 
@@ -110,12 +106,6 @@ export default function CustomizePage() {
     const next = url.pathname + url.search;
     if (next !== window.location.pathname + window.location.search) window.history.replaceState(window.history.state, "", next);
   }, [restored, step, chosenTemplateId]);
-
-  useEffect(() => {
-    let active = true;
-    void getSessionUser().then(() => { if (active) setAuthChecked(true); });
-    return () => { active = false; };
-  }, []);
 
   // Card products come from the database and must be active Cards; anything else is dropped.
   useEffect(() => {
@@ -294,26 +284,19 @@ export default function CustomizePage() {
     addLock.current = true;
     setAddingToCart(true);
     try {
-      const user = await getSessionUser({ refresh: true });
-      setAuthChecked(true);
       if (selectedProductId && cardProduct?.id !== selectedProductId) {
         setToast(tx("Estamos cargando la tarjeta seleccionada. Inténtalo de nuevo en un momento.", "Estamos a carregar o cartão selecionado. Tenta novamente dentro de momentos."));
         return;
       }
-      if (!user) {
-        // Adding needs an account: keep the finished card (template, frame, texts, photos, emojis,
-        // size) so it is added to the cart automatically after login (components/pending-cart-resumer.tsx).
-        await savePendingCartItem({ id: editItemId || undefined, quantity: editItemId ? cart.items.find((item) => item.id === editItemId)?.quantity : undefined, productId: selectedProductId, productPriceCents: cardProduct?.priceCents ?? null, productName: cardProduct?.name ?? null, card: cart.card });
-        setAuthPrompt(true);
-        return;
-      }
+      // No account needed: a guest's cart is kept in this browser and merged into their account if they sign
+      // in later (components/cart-synchronizer.tsx); they can also pay as a guest (app/checkout/page.tsx).
       if (!editItemId) trackPixel("AddToCart", { content_ids: [selectedProductId || template.id], content_name: cardProduct?.name || template.name, content_type: "product", currency: "EUR", value: (cardProduct?.priceCents ?? Math.round(template.price * 100)) / 100, contents: [{ id: selectedProductId || template.id, quantity: 1 }] });
       dispatch(saveCartItem({ id: editItemId || undefined, quantity: editItemId ? cart.items.find((item) => item.id === editItemId)?.quantity : undefined, productId: selectedProductId, productPriceCents: cardProduct?.priceCents ?? null, productName: cardProduct?.name ?? null, card: cart.card }));
       router.push("/cart");
       // Stay busy (button disabled) while the cart page loads; restored if it never does.
       await holdWhileNavigating();
     } catch {
-      setToast(tx("No hemos podido verificar tu sesión. Inténtalo de nuevo.", "Não foi possível verificar a tua sessão. Tenta novamente."));
+      setToast(tx("No se pudo añadir el producto a la cesta. Inténtalo de nuevo.", "Não foi possível adicionar o produto ao carrinho. Tenta novamente."));
     } finally {
       addLock.current = false;
       setAddingToCart(false);
@@ -1096,7 +1079,7 @@ export default function CustomizePage() {
               stepLabel={template.requiresFrame ? tx("PASO 6 DE 6 · RESUMEN", "PASSO 6 DE 6 · RESUMO") : tx("PASO 5 DE 5 · RESUMEN", "PASSO 5 DE 5 · RESUMO")}
               onBack={() => setStep("preview")}
               onAddToCart={handleAddToCart}
-              addingToCart={addingToCart || !authChecked}
+              addingToCart={addingToCart}
               isPortuguese={isPortuguese}
               cardProduct={cardProduct}
             />
@@ -1105,7 +1088,6 @@ export default function CustomizePage() {
       </main>
       <SiteFooter />
       {toast && <Toast message={toast} onClose={() => setToast("")} />}
-      {authPrompt && <AuthRequiredModal returnTo="/cart" onClose={() => setAuthPrompt(false)} isPortuguese={isPortuguese} />}
     </>
   );
 }

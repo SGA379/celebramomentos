@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
-import { requireCustomer } from "@/lib/server/auth";
+import { getCheckoutBuyer } from "@/lib/server/auth";
 import { handleApiError, jsonError } from "@/lib/server/http";
 import { PayPalError } from "@/lib/server/paypal";
 import { finalizePayPalPayment } from "@/lib/server/paypal-checkout";
@@ -12,11 +12,12 @@ export const maxDuration = 60;
 const bodySchema = z.object({ paypalOrderId: z.string().trim().min(5).max(64).regex(/^[A-Z0-9]+$/i) });
 
 export async function POST(request: NextRequest) {
-  const { error, customer } = await requireCustomer();
-  if (error) return error;
+  // The account the order belongs to, or (for a guest order) the guest session that created it.
+  const buyer = await getCheckoutBuyer();
+  if (!buyer.customer && !buyer.guest) return jsonError("Unauthorized", 401);
   try {
     const { paypalOrderId } = bodySchema.parse(await request.json());
-    const result = await finalizePayPalPayment(customer.id, paypalOrderId);
+    const result = await finalizePayPalPayment(buyer, paypalOrderId);
     if (!result) return jsonError("Pedido no encontrado", 404);
     return NextResponse.json(result);
   } catch (reason) {

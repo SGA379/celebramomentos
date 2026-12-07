@@ -134,3 +134,15 @@ describe("order confirmation email", () => {
     error.mockRestore();
   });
 });
+
+describe("guest orders", () => {
+  it("have no 'my orders' link (there is no account); account orders keep it", () => {
+    const order = { number: "CM-5", currency: "eur", totalCents: 1500, items: [{ name: "Taza", quantity: 1 }] };
+    const guest = buildOrderConfirmationEmail(order, { siteUrl: "https://www.celebra-momentos.com", guest: true });
+    expect(guest.html).not.toContain("/account"); expect(guest.text).not.toContain("/account");
+    expect(guest.html).not.toContain("Ver mis pedidos");
+    expect(guest.html).toContain("CM-5");
+    const account = buildOrderConfirmationEmail(order, { siteUrl: "https://www.celebra-momentos.com" });
+    expect(account.html).toContain("https://www.celebra-momentos.com/account"); expect(account.html).toContain("Ver mis pedidos");
+  });
+});

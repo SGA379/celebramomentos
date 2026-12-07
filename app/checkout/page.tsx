@@ -9,6 +9,7 @@ import { zodResolver } from "@hookform/resolvers/zod";
 import { CartItemThumb } from "@/components/cart-item-visual";
 import { rememberCheckout } from "@/lib/checkout-tracker";
 import { LoadingButton } from "@/components/loading-button";
+import { BrandLoader } from "@/components/loading";
 import { Icon } from "@/components/icons";
 import { getSessionUser } from "@/lib/client-session";
 import { Price, SiteFooter, SiteHeader, StatusBadge, Toast } from "@/components/site";
@@ -37,12 +38,19 @@ const checkoutSchema = z.object({
 // number (Luhn check and the length of each card network), expiry and CVC. Card data never
 // reaches this app.
 type CheckoutForm = z.infer<typeof checkoutSchema>;
+// This tab chose to buy as a guest (sessionStorage: it survives a refresh or a cancelled payment, not a new visit).
+const GUEST_CHECKOUT_KEY = "celebra-guest-checkout";
+const SIGN_IN_HREF = "/account?returnTo=%2Fcheckout";
 
 export default function CheckoutPage() {
   const dispatch = useDispatch();
   const cart = useSelector((state: RootState) => state.cart);
   const language = useSelector((state: RootState) => state.language.language);
   const [currentUser, setCurrentUser] = useState<{ name: string; email: string } | null>(null);
+  // Guest checkout: a visitor who is not signed in chooses to sign in or to buy without an account.
+  const [sessionChecked, setSessionChecked] = useState(false);
+  const [guestMode, setGuestMode] = useState(false);
+  const [startingGuest, setStartingGuest] = useState(false);
   const [submitted, setSubmitted] = useState(false);
   const [paymentError, setPaymentError] = useState("");
   const [toast, setToast] = useState<{ message: string; tone: "success" | "error" } | null>(null);
@@ -78,7 +86,37 @@ export default function CheckoutPage() {
   }, [items, total]);
   const { register, handleSubmit, watch, reset, formState: { errors, isSubmitting } } = useForm<CheckoutForm>({ resolver: zodResolver(checkoutSchema), defaultValues: { name: "", email: "", payment: "card", country: "ES" } });
   const selectedPayment = watch("payment");
-  useEffect(() => { let active = true; void getSessionUser().then((user) => { if (active && user) { setCurrentUser(user); reset({ name: user.name, email: user.email, phone: user.phone || "", payment: "card", country: "ES" }); } }); return () => { active = false; }; }, [reset]);
+  useEffect(() => {
+    let active = true;
+    try { setGuestMode(window.sessionStorage.getItem(GUEST_CHECKOUT_KEY) === "1"); } catch { /* storage blocked: the choice is asked again */ }
+    void getSessionUser().then((user) => {
+      if (!active) return;
+      if (user) { setCurrentUser(user); reset({ name: user.name, email: user.email, phone: user.phone || "", payment: "card", country: "ES" }); }
+      setSessionChecked(true);
+    });
+    return () => { active = false; };
+  }, [reset]);
+
+  // The guest session lets the server accept this visitor's photos and payment without an account, and lets
+  // only this browser confirm the order afterwards (app/api/checkout/guest/route.ts). Renewing it is harmless.
+  const ensureGuestSession = async () => {
+    const response = await fetch("/api/checkout/guest", { method: "POST" }).catch(() => null);
+    if (!response?.ok) throw new Error("No se pudo iniciar la compra como invitado. Inténtalo de nuevo.");
+  };
+  const continueAsGuest = async () => {
+    if (startingGuest) return;
+    setStartingGuest(true);
+    try {
+      await ensureGuestSession();
+      try { window.sessionStorage.setItem(GUEST_CHECKOUT_KEY, "1"); } catch { /* storage blocked */ }
+      setGuestMode(true);
+      window.scrollTo({ top: 0 });
+    } catch (error) {
+      setToast({ message: error instanceof Error ? error.message : "No se pudo iniciar la compra como invitado.", tone: "error" });
+    } finally {
+      setStartingGuest(false);
+    }
+  };
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     if (params.get("payment") !== "cancelled") return;
@@ -114,6 +152,9 @@ export default function CheckoutPage() {
     try {
       const first = rows[0];
       if (!first) throw new Error("Tu cesta está vacía. Añade un producto antes de pagar.");
+      // Not signed in: the order is paid as a guest. The guest session must exist before the photos are uploaded.
+      const guest = !currentUser;
+      if (guest) await ensureGuestSession();
       // Photos already uploaded (account cart, an earlier attempt) are reused; temporary failures are retried
       // (lib/upload-client.ts).
       const uploadDataUrl = async (value: string | null, fileName: string) => (value ? uploadPhoto(value, fileName).catch((reason) => { throw new Error(`${language === "pt" ? "Não foi possível carregar uma das tuas fotos" : "No se pudo subir una de tus fotos"}: ${uploadErrorMessage(reason)}`); }) : value);
@@ -140,26 +181,31 @@ export default function CheckoutPage() {
         const product = item.product ? { ...item.product, preview, photos: await Promise.all(item.product.photos.map((value, index) => uploadDataUrl(value, `product-${index}.jpg`))) } : null;
         return { ...item, product, card: { ...item.card, photoDataUrl, photoDataUrls, design } };
       }));
-      const existingResponse = await fetch("/api/cart", { cache: "no-store" });
-      if (!existingResponse.ok) throw new Error("Inicia sesión para continuar al pago.");
-      const existing = await existingResponse.json();
-      const localIds = new Set(items.map((item) => item.id));
-      // Remove only stale lines already visible in this checkout. A product added
-      // from another device after this read is left alone and is not included in
-      // this payment attempt.
-      for (const item of existing.items || []) {
-        if (!localIds.has(item.id)) await fetch(`/api/cart?id=${encodeURIComponent(item.id)}`, { method: "DELETE" });
-      }
+      // A guest has no account cart: the lines go with the payment request, and the server prices them again.
+      // A signed-in customer's lines are saved to their account cart first, and the order uses those.
       const cartLineIds: string[] = [];
-      for (const item of persistedItems) {
-        const response = await fetch("/api/cart", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(item) });
-        const body = await response.json();
-        if (!response.ok) throw new Error(body.error || "No se pudo guardar la cesta");
-        if (body.item?.id) cartLineIds.push(body.item.id);
+      if (!guest) {
+        const existingResponse = await fetch("/api/cart", { cache: "no-store" });
+        if (!existingResponse.ok) throw new Error("Inicia sesión para continuar al pago.");
+        const existing = await existingResponse.json();
+        const localIds = new Set(items.map((item) => item.id));
+        // Remove only stale lines already visible in this checkout. A product added
+        // from another device after this read is left alone and is not included in
+        // this payment attempt.
+        for (const item of existing.items || []) {
+          if (!localIds.has(item.id)) await fetch(`/api/cart?id=${encodeURIComponent(item.id)}`, { method: "DELETE" });
+        }
+        for (const item of persistedItems) {
+          const response = await fetch("/api/cart", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(item) });
+          const body = await response.json();
+          if (!response.ok) throw new Error(body.error || "No se pudo guardar la cesta");
+          if (body.item?.id) cartLineIds.push(body.item.id);
+        }
       }
+      const lines = guest ? { items: persistedItems } : { cartLineIds };
       const idempotencyKey = `checkout-${Date.now()}-${Math.random().toString(36).slice(2)}`;
       if (data.payment === "paypal") {
-        const response = await fetch("/api/checkout/paypal/order", { method: "POST", headers: { "Content-Type": "application/json", "Idempotency-Key": idempotencyKey }, body: JSON.stringify({ ...data, discountCode: cart.discountCode, cartLineIds }) });
+        const response = await fetch("/api/checkout/paypal/order", { method: "POST", headers: { "Content-Type": "application/json", "Idempotency-Key": idempotencyKey }, body: JSON.stringify({ ...data, discountCode: cart.discountCode, ...lines }) });
         const body = await response.json();
         if (!response.ok || !body.approvalUrl) throw new Error(body.error || "No se pudo iniciar el pago con PayPal");
         // These lines leave the cart only once PayPal confirms the payment.
@@ -168,7 +214,7 @@ export default function CheckoutPage() {
         window.location.assign(body.approvalUrl);
         return;
       }
-      const response = await fetch("/api/checkout/session", { method: "POST", headers: { "Content-Type": "application/json", "Idempotency-Key": idempotencyKey }, body: JSON.stringify({ ...data, discountCode: cart.discountCode, cartLineIds }) });
+      const response = await fetch("/api/checkout/session", { method: "POST", headers: { "Content-Type": "application/json", "Idempotency-Key": idempotencyKey }, body: JSON.stringify({ ...data, discountCode: cart.discountCode, ...lines }) });
       const body = await response.json();
       if (!response.ok || !body.checkoutUrl) throw new Error(body.error || "No se pudo iniciar el pago con Stripe");
       // These lines leave the cart only once Stripe confirms the payment.
@@ -192,7 +238,23 @@ export default function CheckoutPage() {
 
   if (submitted) return null;
 
-  return <><SiteHeader /><main className="bg-[#fffaf5] py-14 md:py-20"><div className="container"><div className="flex flex-col justify-between gap-4 md:flex-row md:items-end"><div><p className="text-[10px] font-black tracking-[.2em] text-[#ee5264]">ÚLTIMO PASO</p><h1 className="serif mt-3 text-4xl font-bold tracking-[-.04em] sm:text-5xl">Completa tu pedido</h1><p className="mt-3 text-sm text-[#737b90]">Completa tus datos y elige un método de pago seguro.</p></div><div className="flex items-center gap-2 text-xs font-bold text-[#737b90]"><span className="flex h-7 w-7 items-center justify-center rounded-full bg-[#182443] text-white">1</span> Datos <span className="text-[#c8bbb4]">—</span><span className="flex h-7 w-7 items-center justify-center rounded-full bg-[#182443] text-white">2</span> Revisión</div></div><div className="mt-8 flex flex-wrap items-center gap-x-6 gap-y-3 rounded-2xl border border-[#eadbd3] bg-white px-5 py-4 text-xs text-[#737b90]"><span className="flex items-center gap-2 font-black text-[#182443]"><Icon name="lock" size={15} /> Pago seguro</span><span className="flex items-center gap-2"><Icon name="truck" size={15} /> España y Portugal</span><span className="flex items-center gap-2"><Icon name="heart" size={15} /> Atención humana</span></div><form onSubmit={handleSubmit(submitOrder)} className="mt-8 grid gap-7 lg:grid-cols-[1.08fr_.92fr]"><div className="space-y-5"><CheckoutSection title="Tus datos" caption="Te enviaremos la confirmación a este email."><div className="grid gap-4 sm:grid-cols-2"><Field label="Nombre completo" error={errors.name?.message}><input {...register("name")} placeholder="María García" className="field" /></Field><Field label="Email" error={errors.email?.message}><input {...register("email")} type="email" placeholder="hola@ejemplo.com" className="field" /></Field><Field label="Teléfono" error={errors.phone?.message}><input {...register("phone")} type="tel" placeholder="+34 600 000 000" className="field" /></Field></div></CheckoutSection><CheckoutSection title="Entrega y destinatario" caption="Enviamos a España y Portugal."><div className="grid gap-4 sm:grid-cols-2"><Field label="Nombre del destinatario" error={errors.recipient?.message}><input {...register("recipient")} placeholder="Ana López" className="field" /></Field><Field label="Dirección" error={errors.address?.message}><input {...register("address")} placeholder="Calle de la Paz, 12" className="field" /></Field><Field label="Ciudad" error={errors.city?.message}><input {...register("city")} placeholder="Madrid" className="field" /></Field><Field label="Código postal" error={errors.postalCode?.message}><input {...register("postalCode")} placeholder="28001" className="field" /></Field></div><label className="mt-4 block text-sm font-black">País<select {...register("country")} className="field"><option value="ES">España</option><option value="PT">Portugal</option></select></label><input {...register("billingAddress")} placeholder="Dirección de facturación opcional" className="field mt-4" /></CheckoutSection><CheckoutSection title="Entrega" caption={settings.delivery.standard.freeFromCents !== null ? "Envío gratis cuando los productos suman " + (settings.delivery.standard.freeFromCents / 100).toFixed(2).replace(".", ",") + " € o más." : "Te lo enviamos a la dirección indicada."}><div className="flex items-start justify-between gap-3 rounded-2xl border border-[#ee5264] bg-[#fff0e8] p-4"><span><span className="block text-sm font-black">Entrega normal</span><span className="mt-1 block text-xs text-[#737b90]">3–5 días laborables</span></span><span className="shrink-0 text-sm font-black">{delivery === 0 ? "Gratis" : <Price value={delivery} />}</span></div><p className="mt-4 rounded-xl bg-[#fff7f1] px-3 py-2.5 text-xs font-bold text-[#737b90]"><Icon name="truck" size={15} /> {freeShipping ? "Tu pedido tiene envío gratis." : missingForFree === null ? "Este método de entrega no tiene envío gratis." : <>Te faltan <Price value={missingForFree / 100} /> en productos para conseguir envío gratis.</>}</p></CheckoutSection><CheckoutSection title="Método de pago" caption="Paga con tarjeta mediante Stripe o con tu cuenta de PayPal."><div className="grid gap-3 sm:grid-cols-2"><PaymentOption register={register} value="card" title="Tarjeta crédito / débito" detail="Visa · Mastercard" /><PaymentOption register={register} value="paypal" title="PayPal" detail="Pago rápido y protegido" /></div>{selectedPayment === "card" ? <p className="mt-4 rounded-xl bg-[#fff7f1] px-3 py-2.5 text-xs font-bold leading-5 text-[#737b90]">Al confirmar te llevaremos a la página segura de Stripe, con tu email y tu país ya rellenados, para introducir los datos de tu tarjeta.</p> : <p className="mt-4 rounded-xl bg-[#fff7f1] px-3 py-2.5 text-xs font-bold leading-5 text-[#737b90]">Al confirmar te llevaremos a PayPal para aprobar el pago. Solo se cobrará cuando vuelvas y confirmemos el pedido.</p>}{paymentError && <p className="mt-3 rounded-xl bg-[#fff0e8] px-3 py-2.5 text-xs font-bold text-[#c94758]">{paymentError}</p>}<p className="mt-5 flex items-center gap-2 text-xs text-[#737b90]"><Icon name="lock" size={14} /> El pago se realiza en la página segura de {selectedPayment === "paypal" ? "PayPal" : "Stripe"}; no guardamos tus datos de pago.</p></CheckoutSection></div><Summary rows={rows} merchandiseSubtotal={merchandiseSubtotal} delivery={delivery} total={total} isSubmitting={isSubmitting || redirecting} blocked={unavailable || quote.loading || Boolean(discountInvalid)} discountValue={discountValue} discountCode={cart.discountCode.trim().toUpperCase()} discountInvalid={discountInvalid?.message ?? null} onRemoveDiscount={() => { dispatch(setDiscountCode("")); setPaymentError(""); }} /></form></div></main><SiteFooter />{toastView}</>;
+  if (!sessionChecked) return <><SiteHeader /><main className="flex min-h-[62vh] items-center justify-center bg-[#fffaf5] px-5 py-20"><BrandLoader label="Preparando tu checkout…" /></main><SiteFooter />{toastView}</>;
+
+  if (!currentUser && !guestMode) return <><SiteHeader /><CheckoutChoice itemCount={items.reduce((sum, item) => sum + item.quantity, 0)} total={total} startingGuest={startingGuest} onGuest={continueAsGuest} /><SiteFooter />{toastView}</>;
+
+  return <><SiteHeader /><main className="bg-[#fffaf5] py-14 md:py-20"><div className="container"><div className="flex flex-col justify-between gap-4 md:flex-row md:items-end"><div><p className="text-[10px] font-black tracking-[.2em] text-[#ee5264]">ÚLTIMO PASO</p><h1 className="serif mt-3 text-4xl font-bold tracking-[-.04em] sm:text-5xl">Completa tu pedido</h1><p className="mt-3 text-sm text-[#737b90]">Completa tus datos y elige un método de pago seguro.</p></div><div className="flex items-center gap-2 text-xs font-bold text-[#737b90]"><span className="flex h-7 w-7 items-center justify-center rounded-full bg-[#182443] text-white">1</span> Datos <span className="text-[#c8bbb4]">—</span><span className="flex h-7 w-7 items-center justify-center rounded-full bg-[#182443] text-white">2</span> Revisión</div></div><div className="mt-8 flex flex-wrap items-center gap-x-6 gap-y-3 rounded-2xl border border-[#eadbd3] bg-white px-5 py-4 text-xs text-[#737b90]"><span className="flex items-center gap-2 font-black text-[#182443]"><Icon name="lock" size={15} /> Pago seguro</span><span className="flex items-center gap-2"><Icon name="truck" size={15} /> España y Portugal</span><span className="flex items-center gap-2"><Icon name="heart" size={15} /> Atención humana</span></div><form onSubmit={handleSubmit(submitOrder)} className="mt-8 grid gap-7 lg:grid-cols-[1.08fr_.92fr]"><div className="space-y-5">{!currentUser && <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 rounded-2xl border border-[#eadbd3] bg-white px-5 py-4"><span className="flex items-center gap-2 text-sm font-black text-[#182443]"><Icon name="user" size={15} /> Compras como invitado</span><span className="text-xs text-[#737b90]">¿Tienes cuenta? <Link href={SIGN_IN_HREF} className="font-black text-[#ee5264] underline underline-offset-2 hover:text-[#d83d54]">Inicia sesión</Link></span></div>}<CheckoutSection title="Tus datos" caption="Te enviaremos la confirmación a este email."><div className="grid gap-4 sm:grid-cols-2"><Field label="Nombre completo" error={errors.name?.message}><input {...register("name")} placeholder="María García" className="field" /></Field><Field label="Email" error={errors.email?.message}><input {...register("email")} type="email" placeholder="hola@ejemplo.com" className="field" /></Field><Field label="Teléfono" error={errors.phone?.message}><input {...register("phone")} type="tel" placeholder="+34 600 000 000" className="field" /></Field></div></CheckoutSection><CheckoutSection title="Entrega y destinatario" caption="Enviamos a España y Portugal."><div className="grid gap-4 sm:grid-cols-2"><Field label="Nombre del destinatario" error={errors.recipient?.message}><input {...register("recipient")} placeholder="Ana López" className="field" /></Field><Field label="Dirección" error={errors.address?.message}><input {...register("address")} placeholder="Calle de la Paz, 12" className="field" /></Field><Field label="Ciudad" error={errors.city?.message}><input {...register("city")} placeholder="Madrid" className="field" /></Field><Field label="Código postal" error={errors.postalCode?.message}><input {...register("postalCode")} placeholder="28001" className="field" /></Field></div><label className="mt-4 block text-sm font-black">País<select {...register("country")} className="field"><option value="ES">España</option><option value="PT">Portugal</option></select></label><input {...register("billingAddress")} placeholder="Dirección de facturación opcional" className="field mt-4" /></CheckoutSection><CheckoutSection title="Entrega" caption={settings.delivery.standard.freeFromCents !== null ? "Envío gratis cuando los productos suman " + (settings.delivery.standard.freeFromCents / 100).toFixed(2).replace(".", ",") + " € o más." : "Te lo enviamos a la dirección indicada."}><div className="flex items-start justify-between gap-3 rounded-2xl border border-[#ee5264] bg-[#fff0e8] p-4"><span><span className="block text-sm font-black">Entrega normal</span><span className="mt-1 block text-xs text-[#737b90]">3–5 días laborables</span></span><span className="shrink-0 text-sm font-black">{delivery === 0 ? "Gratis" : <Price value={delivery} />}</span></div><p className="mt-4 rounded-xl bg-[#fff7f1] px-3 py-2.5 text-xs font-bold text-[#737b90]"><Icon name="truck" size={15} /> {freeShipping ? "Tu pedido tiene envío gratis." : missingForFree === null ? "Este método de entrega no tiene envío gratis." : <>Te faltan <Price value={missingForFree / 100} /> en productos para conseguir envío gratis.</>}</p></CheckoutSection><CheckoutSection title="Método de pago" caption="Paga con tarjeta mediante Stripe o con tu cuenta de PayPal."><div className="grid gap-3 sm:grid-cols-2"><PaymentOption register={register} value="card" title="Tarjeta crédito / débito" detail="Visa · Mastercard" /><PaymentOption register={register} value="paypal" title="PayPal" detail="Pago rápido y protegido" /></div>{selectedPayment === "card" ? <p className="mt-4 rounded-xl bg-[#fff7f1] px-3 py-2.5 text-xs font-bold leading-5 text-[#737b90]">Al confirmar te llevaremos a la página segura de Stripe, con tu email y tu país ya rellenados, para introducir los datos de tu tarjeta.</p> : <p className="mt-4 rounded-xl bg-[#fff7f1] px-3 py-2.5 text-xs font-bold leading-5 text-[#737b90]">Al confirmar te llevaremos a PayPal para aprobar el pago. Solo se cobrará cuando vuelvas y confirmemos el pedido.</p>}{paymentError && <p className="mt-3 rounded-xl bg-[#fff0e8] px-3 py-2.5 text-xs font-bold text-[#c94758]">{paymentError}</p>}<p className="mt-5 flex items-center gap-2 text-xs text-[#737b90]"><Icon name="lock" size={14} /> El pago se realiza en la página segura de {selectedPayment === "paypal" ? "PayPal" : "Stripe"}; no guardamos tus datos de pago.</p></CheckoutSection></div><Summary rows={rows} merchandiseSubtotal={merchandiseSubtotal} delivery={delivery} total={total} isSubmitting={isSubmitting || redirecting} blocked={unavailable || quote.loading || Boolean(discountInvalid)} discountValue={discountValue} discountCode={cart.discountCode.trim().toUpperCase()} discountInvalid={discountInvalid?.message ?? null} onRemoveDiscount={() => { dispatch(setDiscountCode("")); setPaymentError(""); }} /></form></div></main><SiteFooter />{toastView}</>;
+}
+
+// Shown to a visitor who is not signed in: sign in with their account, or buy as a guest (no account created).
+function CheckoutChoice({ itemCount, total, startingGuest, onGuest }: { itemCount: number; total: number; startingGuest: boolean; onGuest: () => Promise<void> }) {
+  return <main className="bg-[#fffaf5] py-14 md:py-20"><div className="container"><div className="mx-auto max-w-[900px]">
+    <div className="text-center"><p className="text-[10px] font-black tracking-[.2em] text-[#ee5264]">ÚLTIMO PASO</p><h1 className="serif mt-3 text-4xl font-bold tracking-[-.04em] sm:text-5xl">¿Cómo quieres continuar?</h1><p className="mx-auto mt-3 max-w-[560px] text-sm leading-7 text-[#737b90]">Puedes pagar sin crear una cuenta. Si ya tienes una, inicia sesión para usar tus datos guardados.</p></div>
+    <div className="mt-10 grid gap-5 md:grid-cols-2">
+      <section className="flex flex-col rounded-[24px] border border-[#eadbd3] bg-white p-6 sm:p-7"><span className="flex h-12 w-12 items-center justify-center rounded-2xl bg-[#eef0f4] text-[#182443]"><Icon name="user" size={22} /></span><h2 className="mt-5 text-xl font-black text-[#182443]">Iniciar sesión</h2><p className="mt-2 text-sm leading-6 text-[#737b90]">Rellenamos tus datos y verás este pedido en Mi cuenta. ¿Aún no tienes cuenta? También puedes crearla.</p><Link href={SIGN_IN_HREF} className="focus-ring mt-6 inline-flex items-center justify-center gap-2 rounded-full border border-[#d9cbc4] bg-white px-5 py-3.5 text-sm font-black text-[#182443] transition hover:border-[#182443] md:mt-auto">Iniciar sesión <Icon name="arrow" size={16} /></Link></section>
+      <section className="relative flex flex-col rounded-[24px] border-2 border-[#ee5264] bg-white p-6 shadow-xl shadow-[#ee5264]/10 sm:p-7"><span className="absolute right-5 top-5 rounded-full bg-[#ee5264] px-2.5 py-1 text-[9px] font-black uppercase tracking-wide text-white">Sin registro</span><span className="flex h-12 w-12 items-center justify-center rounded-2xl bg-[#fff0e8] text-[#ee5264]"><Icon name="bag" size={22} /></span><h2 className="mt-5 text-xl font-black text-[#182443]">Comprar como invitado</h2><p className="mt-2 text-sm leading-6 text-[#737b90]">Solo necesitas tu email para la confirmación y la dirección de entrega. No creamos ninguna cuenta.</p><LoadingButton onClick={onGuest} loading={startingGuest} loadingLabel="Un momento…" className="focus-ring mt-6 flex w-full items-center justify-center gap-2 rounded-full bg-[#ee5264] px-5 py-3.5 text-sm font-black text-white transition hover:bg-[#d83d54] disabled:opacity-60 md:mt-auto">Continuar como invitado <Icon name="arrow" size={16} /></LoadingButton></section>
+    </div>
+    <div className="mt-6 flex flex-col items-center justify-between gap-3 rounded-2xl border border-[#eadbd3] bg-white px-5 py-4 text-sm sm:flex-row"><span className="flex items-center gap-2 text-[#737b90]"><Icon name="lock" size={15} /> {itemCount === 1 ? "1 artículo" : `${itemCount} artículos`} · Total <strong className="text-[#182443]"><Price value={total} /></strong></span><Link href="/cart" className="text-xs font-black text-[#737b90] underline underline-offset-4 hover:text-[#ee5264]">← Volver a la cesta</Link></div>
+  </div></div></main>;
 }
 
 function CheckoutSection({ title, caption, children }: { title: string; caption: string; children: React.ReactNode }) { return <section className="rounded-[24px] border border-[#eadbd3] bg-white p-5 sm:p-7"><h2 className="text-lg font-black">{title}</h2><p className="mt-1 text-sm text-[#737b90]">{caption}</p><div className="mt-5">{children}</div></section>; }

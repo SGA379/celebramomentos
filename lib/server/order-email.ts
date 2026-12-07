@@ -32,7 +32,9 @@ export const ORDER_EMAIL_PARAGRAPHS = [
 ] as const;
 
 type EmailOrder = { number: string; currency: string; totalCents: number; items: { name: string; quantity: number }[] };
-type EmailOptions = { siteUrl?: string; test?: boolean };
+// guest: the order was placed without an account (guest checkout), so there is no "my orders" page to link to:
+// this email is the guest's record of the order.
+type EmailOptions = { siteUrl?: string; test?: boolean; guest?: boolean };
 
 const escapeHtml = (value: string) => value.replace(/[&<>"']/g, (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[char] as string);
 const money = (cents: number, currency: string) => new Intl.NumberFormat("es-ES", { style: "currency", currency: currency.toUpperCase() }).format(cents / 100);
@@ -56,7 +58,7 @@ export function buildOrderConfirmationEmail(order: EmailOrder, options: EmailOpt
   const total = money(order.totalCents, order.currency);
   const details = [`Pedido: ${order.number}`, ...lines, `Total: ${total}`];
   const testNote = "PEDIDO DE PRUEBA: pago en modo test. Este email se ha enviado a la dirección de pruebas, no al cliente.";
-  const text = `${options.test ? `${testNote}\n\n` : ""}${ORDER_EMAIL_PARAGRAPHS.join("\n\n")}\n\n— Detalles de tu pedido —\n${details.join("\n")}\n\n¿Necesitas ayuda? Escríbenos: ${contactUrl}\nTus pedidos: ${accountUrl}\n`;
+  const text = `${options.test ? `${testNote}\n\n` : ""}${ORDER_EMAIL_PARAGRAPHS.join("\n\n")}\n\n— Detalles de tu pedido —\n${details.join("\n")}\n\n¿Necesitas ayuda? Escríbenos: ${contactUrl}\n${options.guest ? "" : `Tus pedidos: ${accountUrl}\n`}`;
 
   const [title, ...body] = ORDER_EMAIL_PARAGRAPHS;
   const signature = body.pop()!;
@@ -80,7 +82,7 @@ ${notice ? `<table role="presentation" width="100%" cellpadding="0" cellspacing=
 ${body.filter((value) => value !== notice).slice(1).map(paragraph).join("")}
 <p style="margin:22px 0 8px;font-size:12px;font-weight:bold;letter-spacing:1px;text-transform:uppercase;color:${MUTED}">Detalles de tu pedido</p>
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0">${itemRows}<tr><td style="padding:12px 0 0;font-size:15px;font-weight:bold;color:${NAVY}">Total</td><td align="right" style="padding:12px 0 0;font-size:15px;font-weight:bold;color:${NAVY};white-space:nowrap">${escapeHtml(total)}</td></tr></table>
-<table role="presentation" cellpadding="0" cellspacing="0" style="margin:26px 0 0"><tr><td style="border-radius:999px;background:${NAVY}"><a href="${accountUrl}" style="display:inline-block;padding:12px 22px;font-size:14px;font-weight:bold;color:#ffffff;text-decoration:none">Ver mis pedidos</a></td></tr></table>
+${options.guest ? "" : `<table role="presentation" cellpadding="0" cellspacing="0" style="margin:26px 0 0"><tr><td style="border-radius:999px;background:${NAVY}"><a href="${accountUrl}" style="display:inline-block;padding:12px 22px;font-size:14px;font-weight:bold;color:#ffffff;text-decoration:none">Ver mis pedidos</a></td></tr></table>`}
 <p style="margin:22px 0 0;font-size:15px;font-weight:bold;color:${NAVY}">${escapeHtml(signature)}</p>
 </td></tr>
 <tr><td align="center" style="padding:20px 12px;font-size:12px;line-height:1.6;color:${MUTED}">¿Necesitas ayuda con tu pedido? <a href="${contactUrl}" style="color:${CORAL};font-weight:bold">Contáctanos</a><br><a href="${site}" style="color:${MUTED}">${escapeHtml(site.replace(/^https?:\/\//, ""))}</a></td></tr>
@@ -139,7 +141,7 @@ export async function sendOrderConfirmationEmail(orderId: string): Promise<Order
       return "duplicate";
     }
     try {
-      const mail = buildOrderConfirmationEmail({ number: order.number, currency: order.currency, totalCents: order.totalCents, items: order.items.map((item) => ({ name: item.name, quantity: item.quantity })) }, { siteUrl: emailSiteUrl(), test });
+      const mail = buildOrderConfirmationEmail({ number: order.number, currency: order.currency, totalCents: order.totalCents, items: order.items.map((item) => ({ name: item.name, quantity: item.quantity })) }, { siteUrl: emailSiteUrl(), test, guest: !order.customerId });
       const transport = nodemailer.createTransport({ host: config.host, port: config.port, secure: config.secure, auth: config.auth, connectionTimeout: 10_000, socketTimeout: 15_000 });
       await transport.sendMail({ from: config.from, to, ...mail });
       await prisma.siteSetting.update({ where: { key: claimKey(order.id) }, data: { value: `sent${test ? " (test inbox)" : ""} ${new Date().toISOString()}` } });

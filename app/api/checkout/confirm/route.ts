@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { requireCustomer } from "@/lib/server/auth";
+import { canAccessOrder, getCheckoutBuyer } from "@/lib/server/auth";
 import { handleApiError, jsonError } from "@/lib/server/http";
 import { serializeOrder } from "@/lib/server/orders";
 import { purchaseItems } from "@/lib/purchase-items";
@@ -13,17 +13,19 @@ export const runtime = "nodejs";
 // Leaves time for the print shop submission that continues after the response.
 export const maxDuration = 60;
 
+// Confirms a Stripe payment for the success page. Allowed for the account the order belongs to, or, for a
+// guest order, for the guest session that created it (lib/server/auth.ts); anyone else gets "not found".
 export async function POST(request: NextRequest) {
-  const { error, customer } = await requireCustomer();
-  if (error) return error;
+  const buyer = await getCheckoutBuyer();
+  if (!buyer.customer && !buyer.guest) return jsonError("Unauthorized", 401);
   try {
     const body = await request.json() as { sessionId?: string };
     if (!body.sessionId) return jsonError("sessionId is required");
     const session = await stripe.checkout.sessions.retrieve(body.sessionId);
     const orderId = session.metadata?.orderId;
     if (!orderId) return jsonError("Order not found for this session", 404);
-    const order = await prisma.order.findFirst({ where: { id: orderId, customerId: customer.id }, include: { items: true, payments: true, discountUsages: true } });
-    if (!order) return jsonError("Order not found", 404);
+    const order = await prisma.order.findFirst({ where: { id: orderId }, include: { items: true, payments: true, discountUsages: true } });
+    if (!order || !canAccessOrder(order, buyer)) return jsonError("Order not found", 404);
     const payment = order.payments.find((item) => item.stripeCheckoutId === session.id) || order.payments[0];
     const paid = session.payment_status === "paid" && session.amount_total === order.totalCents && session.currency === order.currency;
     if (paid && order.status === "PENDING") {
@@ -37,8 +39,9 @@ export async function POST(request: NextRequest) {
         // The environment (live / test) Stripe reports for the session: print orders are only sent for payments of the site's own environment.
         await tx.payment.updateMany({ where: { orderId: order.id, status: "PENDING" }, data: { status: "SUCCEEDED", stripeCheckoutId: session.id, stripePaymentIntentId: typeof session.payment_intent === "string" ? session.payment_intent : undefined, raw: { sessionId: session.id, environment: stripeEnvironment(session.livemode) } } });
         if (order.discountUsages.length) await tx.discount.update({ where: { id: order.discountUsages[0].discountId }, data: { usedCount: { increment: 1 } }, select: { id: true } });
+        // Only an account has stored cart lines; a guest's cart lives in their browser and is emptied there.
         const lineIds = Array.isArray(order.cartLineIds) ? order.cartLineIds.filter((value): value is string => typeof value === "string") : [];
-        await tx.cartLine.deleteMany({ where: lineIds.length ? { customerId: customer.id, id: { in: lineIds } } : { customerId: customer.id } });
+        if (order.customerId) await tx.cartLine.deleteMany({ where: lineIds.length ? { customerId: order.customerId, id: { in: lineIds } } : { customerId: order.customerId } });
         return true;
       });
       if (claimed) {
@@ -55,7 +58,7 @@ export async function POST(request: NextRequest) {
     const refreshed = await prisma.order.findUniqueOrThrow({ where: { id: order.id }, include: { items: true } });
     // livePayment: Stripe took real money (live keys). Test-mode payments are never reported as ad conversions.
     // purchaseItems: the order's stored lines for the purchase event's `items` (lib/purchase-items.ts).
-    return NextResponse.json({ order: serializeOrder(refreshed), purchaseItems: purchaseItems(refreshed.items), paid: refreshed.status === "PAID" || refreshed.status === "PROCESSING" || refreshed.status === "SHIPPED" || refreshed.status === "DELIVERED", livePayment: stripeEnvironment(session.livemode) === "live" });
+    return NextResponse.json({ order: serializeOrder(refreshed), purchaseItems: purchaseItems(refreshed.items), guest: !refreshed.customerId, paid: refreshed.status === "PAID" || refreshed.status === "PROCESSING" || refreshed.status === "SHIPPED" || refreshed.status === "DELIVERED", livePayment: stripeEnvironment(session.livemode) === "live" });
   } catch (reason) {
     return handleApiError(reason);
   }

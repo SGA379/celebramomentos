@@ -111,19 +111,30 @@ export const contactSchema = z.object({
   subject: z.string().trim().min(3).max(200),
   message: z.string().trim().min(10).max(600),
 });
-export const customerCheckoutSchema = z.object({
-  name: z.string().min(2).max(120),
-  email: z.string().email(),
-  phone: z.string().min(7).max(40),
-  recipient: z.string().min(2).max(120),
-  address: z.string().min(5).max(300),
-  city: z.string().min(2).max(120),
-  postalCode: z.string().min(4).max(20),
+// Contact, delivery and payment details given at checkout (signed-in and guest). Values are trimmed first,
+// so a field of spaces counts as empty.
+const checkoutDetails = {
+  name: z.string().trim().min(2).max(120),
+  email: z.string().trim().email().max(160),
+  phone: z.string().trim().min(7).max(40),
+  recipient: z.string().trim().min(2).max(120),
+  address: z.string().trim().min(5).max(300),
+  city: z.string().trim().min(2).max(120),
+  postalCode: z.string().trim().min(4).max(20),
   country: z.enum(["ES", "PT"]),
-  billingAddress: z.string().max(300).optional(),
+  billingAddress: z.string().trim().max(300).optional(),
   payment: z.enum(["card", "paypal"]),
   discountCode: z.string().max(40).optional(),
+};
+export const customerCheckoutSchema = z.object({
+  ...checkoutDetails,
   cartLineIds: z.array(z.string().cuid()).max(100).optional(),
+});
+// A guest has no server-side cart: the lines come with the request, validated like every cart line, and the
+// server prices each one again from the database (lib/server/checkout.ts). Nothing the browser sends sets a price.
+export const guestCheckoutSchema = z.object({
+  ...checkoutDetails,
+  items: z.array(cartLineSchema).min(1).max(50),
 });
 export const adminMessageReplySchema = z.object({ text: z.string().trim().min(1).max(2000) });
 export const productVariantSchema = z.object({
