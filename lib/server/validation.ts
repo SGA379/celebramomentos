@@ -33,6 +33,14 @@ export const customerProfileSchema = z.object({
 export const cartLineSchema = z.object({
   id: z.string().min(1).max(80).optional(),
   quantity: z.number().int().min(1).max(99).default(1),
+  // The promotional pack this line was added for (lib/bundles.ts). Only a reference: the server checks it against
+  // the pack's definition and decides the saving.
+  bundle: z.object({
+    id: z.string().cuid(),
+    itemId: z.string().cuid(),
+    instance: z.string().regex(/^[A-Za-z0-9_-]{6,40}$/),
+    name: z.string().max(120).nullable().optional(),
+  }).nullable().optional(),
   productId: z.string().cuid().optional().nullable(),
   // Admin-created catalog products. Name, detail and price are display snapshots that the server recomputes.
   // Unknown keys (e.g. the retired sticker/envelope/packaging extras) are stripped by zod.
@@ -125,6 +133,9 @@ const checkoutDetails = {
   billingAddress: z.string().trim().max(300).optional(),
   payment: z.enum(["card", "paypal"]),
   discountCode: z.string().max(40).optional(),
+  // The customer ticked "I want promotional emails" (an optional box, unticked by default). Kept apart from
+  // the order: lib/server/marketing.ts. Absent or false means no consent is recorded.
+  marketingConsent: z.boolean().optional(),
 };
 export const customerCheckoutSchema = z.object({
   ...checkoutDetails,

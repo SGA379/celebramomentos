@@ -19,13 +19,14 @@ type OrderItem = {
   id: string; name: string; quantity: number; unitPrice: number; provider: string | null; productRef: string | null;
   kind: string | null; preview: string | null; detail: string | null; options: { name: string; value: string }[];
   photos: (string | null)[]; pages: { side: string; url: string }[]; cardSize: string | null; printFiles: PrintFile[];
+  bundle?: { id: string; name: string; instance: string; savingsCents: number } | null;
 };
 type Order = {
   id: string; dbId: string; email: string; amount: number; date: string; status: string; orderStatus: string; item: string; archivedAt?: string | null;
   shipping: { name: string; phone: string; recipient: string; address: string; city: string; postalCode: string; country: string; billingAddress?: string };
   payment?: { provider: string; status: string } | null;
   fulfillments?: Fulfillment[];
-  totals?: { subtotal: number; shipping: number; discount: number; total: number; currency: string };
+  totals?: { subtotal: number; shipping: number; discount: number; packSavings?: number; total: number; currency: string };
   customer?: { name: string; email: string; phone: string | null } | null;
   items?: OrderItem[];
   providers?: string[];
@@ -208,7 +209,8 @@ function OrderDetails({ order }: { order: Order }) {
       <dl className="ml-auto grid max-w-[320px] grid-cols-[1fr_auto] gap-y-1 text-xs">
         <dt className="text-[#737b90]">Subtotal</dt><dd className="text-right font-bold"><Price value={order.totals.subtotal} /></dd>
         <dt className="text-[#737b90]">Shipping</dt><dd className="text-right font-bold"><Price value={order.totals.shipping} /></dd>
-        {order.totals.discount > 0 && <><dt className="text-[#737b90]">Discount</dt><dd className="text-right font-bold text-[#24714b]">− <Price value={order.totals.discount} /></dd></>}
+        {(order.totals.packSavings ?? 0) > 0 && <><dt className="text-[#737b90]">Pack savings</dt><dd className="text-right font-bold text-[#24714b]">− <Price value={order.totals.packSavings!} /></dd></>}
+        {order.totals.discount - (order.totals.packSavings ?? 0) > 0.004 && <><dt className="text-[#737b90]">Discount</dt><dd className="text-right font-bold text-[#24714b]">− <Price value={order.totals.discount - (order.totals.packSavings ?? 0)} /></dd></>}
         <dt className="mt-1 border-t border-[#eef0f4] pt-1 font-black">Total</dt><dd className="mt-1 border-t border-[#eef0f4] pt-1 text-right font-black"><Price value={order.totals.total} /></dd>
       </dl>
     </Section>}
@@ -235,6 +237,7 @@ function OrderItemCard({ item }: { item: OrderItem }) {
       {item.preview ? <Thumb url={item.preview} size="lg" label="Customer's design" detail={item.kind === "POSTCARD" ? "front page, as rendered at checkout" : "as shown in the studio"} />
         : <span className="flex h-56 items-center justify-center rounded-lg border border-dashed border-[#e4e7ee] px-4 text-center text-xs font-bold text-[#9297a4]">No design preview saved for this item</span>}
       <div className="min-w-0 text-xs">
+        {item.bundle && <p className="mb-1 inline-flex rounded-full bg-[#fff4d7] px-2.5 py-1 text-[10px] font-black text-[#896816]">Pack «{item.bundle.name}»</p>}
         <p className="text-sm font-black">{item.quantity} × {item.name}</p>
         <p className="mt-0.5 text-[#737b90]">{item.kind ? KIND_LABEL[item.kind] || item.kind : "Product"}{item.cardSize ? ` · ${item.cardSize}` : ""} · <Price value={item.unitPrice} /> each · <b className="text-[#182443]"><Price value={item.unitPrice * item.quantity} /></b></p>
         {item.detail && <p className="mt-2 text-[#59627b]">{item.detail}</p>}

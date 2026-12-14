@@ -7,7 +7,9 @@ import { HOMEPAGE_IMAGE_DEFAULTS, type HomepageImageId, type HomepageImages } fr
 import Link from "next/link";
 import { useSelector } from "react-redux";
 import { Icon } from "@/components/icons";
+import { BundlesSection } from "@/components/bundles";
 import { CustomerCreationCard } from "@/components/showcase-card";
+import type { BundleView } from "@/lib/server/bundles";
 import { SiteFooter, SiteHeader, SocialLinks } from "@/components/site";
 import { RootState } from "@/lib/store";
 
@@ -96,7 +98,7 @@ function useCategoryFromPrices(cardSizeFromCents: number) {
 }
 
 // homepageImages: the admin's custom images (admin → Homepage), loaded on the server.
-export default function Home({ homepageImages }: { homepageImages: HomepageImages }) {
+export default function Home({ homepageImages, bundles = [] }: { homepageImages: HomepageImages; bundles?: BundleView[] }) {
   const language = useSelector((state: RootState) => state.language.language);
   const es = language === "es";
   const { settings } = usePublicSettings();
@@ -1028,6 +1030,7 @@ export default function Home({ homepageImages }: { homepageImages: HomepageImage
           </div>
         </section>
 
+        <BundlesSection bundles={bundles} />
         <section id="made-by-you" className="bg-[#fffaf5] py-16 md:py-24">
           <div className="container">
             <SectionHeading
