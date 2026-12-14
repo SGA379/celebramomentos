@@ -5,6 +5,7 @@ import { Prisma } from "@prisma/client";
 import type { z } from "zod";
 import { prisma } from "@/lib/server/prisma";
 import { requireAdmin } from "@/lib/server/auth";
+import { CatalogError } from "@/lib/server/errors";
 import { handleApiError, jsonError } from "@/lib/server/http";
 import { productSchema } from "@/lib/server/validation";
 import { DEFAULT_CARD_TEMPLATE, DEFAULT_POD_PROVIDER, PRICE_IN_TEXT, PRODUCT_KIND_INFO, PRODUCT_KINDS, isPodProvider, isProductKind, optionKey, productPrintFile, type ProductKind } from "@/lib/products";
@@ -218,6 +219,10 @@ export async function DELETE(request: NextRequest) {
     const kind = await prisma.$transaction(async (tx) => {
       const product = await tx.product.findUnique({ where: { id }, select: { id: true, name: true, kind: true } });
       if (!product) throw new Prisma.PrismaClientKnownRequestError("Product not found", { code: "P2025", clientVersion: Prisma.prismaVersion.client });
+      // A product that is part of a promotional pack cannot disappear: the pack would sell for the same price
+      // with fewer products. The admin takes it out of the pack first.
+      const inPack = await tx.bundleItem.findFirst({ where: { productId: id }, select: { bundle: { select: { name: true } } } });
+      if (inPack) throw new CatalogError(`“${product.name}” is part of the pack “${inPack.bundle.name}”. Remove it from the pack before deleting it.`, 409);
       // Product images must be detached before deleting the product because the asset relation is restricted.
       // Orders and cart lines retain their history through their SetNull product relations,
       // and cart lines referencing a deleted product are rejected at checkout.

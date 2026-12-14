@@ -27,19 +27,20 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ orderId: existing.id, orderNumber: existing.number, checkoutUrl: session.url });
     }
 
-    const { order, lines, shippingCents, discountCents, discountCode } = await createPendingOrder({ customerId, guestItems, input, idempotencyKey, provider: "stripe" });
+    const { order, lines, baseShippingCents, surcharges, discountCents, bundleSavingsCents, discountCode } = await createPendingOrder({ customerId, guestItems, input, idempotencyKey, provider: "stripe" });
     let couponId: string | null = null;
     try {
       const origin = checkoutOrigin(request.nextUrl.origin);
       // The discount decided by the server (lib/server/discounts.ts) is given to Stripe as a
-      // one-time coupon for exactly that amount, so Stripe charges order.totalCents. Without it Stripe
+      // one-time coupon for exactly that amount (the pack saving plus the code's discount), so Stripe charges
+      // order.totalCents. Without it Stripe
       // would charge the full price and the paid order would never match its total.
       // The coupon and customer prefill are independent Stripe calls. Run them in
       // parallel to reduce checkout latency; either result remains optional only
       // where it was optional before.
       const [createdCoupon, stripeCustomer] = await Promise.all([
         discountCents > 0
-          ? stripe.coupons.create({ amount_off: discountCents, currency: "eur", duration: "once", max_redemptions: 1, name: `Descuento ${discountCode}`.slice(0, 40), metadata: { orderId: order.id, code: discountCode || "" } }, { idempotencyKey: `coupon-${idempotencyKey}` })
+          ? stripe.coupons.create({ amount_off: discountCents, currency: "eur", duration: "once", max_redemptions: 1, name: [bundleSavingsCents > 0 ? "Pack" : null, discountCode ? `Descuento ${discountCode}` : null].filter(Boolean).join(" + ").slice(0, 40), metadata: { orderId: order.id, code: discountCode || "" } }, { idempotencyKey: `coupon-${idempotencyKey}` })
           : Promise.resolve(null),
         // Prefill Stripe Checkout with the details already given on our checkout page. If the
         // Customer cannot be prepared the payment still goes ahead with just the email. A guest has no
@@ -59,7 +60,9 @@ export async function POST(request: NextRequest) {
           : { customer_email: input.email.trim().toLowerCase() }),
         line_items: [
           ...lines.map((line) => ({ price_data: { currency: "eur", product_data: { name: line.name }, unit_amount: line.unitPriceCents }, quantity: line.quantity })),
-          ...(shippingCents ? [{ price_data: { currency: "eur", product_data: { name: "Entrega normal" }, unit_amount: shippingCents }, quantity: 1 }] : []),
+          // Delivery as stored in order.shippingCents: the delivery rate and each island extra charge.
+          ...(baseShippingCents ? [{ price_data: { currency: "eur", product_data: { name: "Entrega normal" }, unit_amount: baseShippingCents }, quantity: 1 }] : []),
+          ...surcharges.map((charge) => ({ price_data: { currency: "eur", product_data: { name: charge.label }, unit_amount: charge.amountCents }, quantity: 1 })),
         ],
         metadata: { orderId: order.id, orderNumber: order.number, customerId: customer?.id || "guest" },
         success_url: `${origin}/checkout/success?session_id={CHECKOUT_SESSION_ID}`,

@@ -7,7 +7,7 @@ import { useRouter } from "next/navigation";
 import { Icon } from "./icons";
 import { LoadingButton } from "@/components/loading-button";
 
-const nav = [["Overview", "/admin", "spark"], ["Products", "/admin/products", "bag"], ["Templates", "/admin/templates", "heart"], ["Homepage", "/admin/homepage", "spark"], ["Orders", "/admin/orders", "truck"], ["Print orders", "/admin/fulfillment", "bag"], ["Customers", "/admin/customers", "user"], ["Messages", "/admin/messages", "mail"], ["Discounts", "/admin/discounts", "tag"], ["Account", "/admin/account", "user"], ["Settings", "/admin/settings", "edit"]];
+const nav = [["Overview", "/admin", "spark"], ["Products", "/admin/products", "bag"], ["Bundle offers", "/admin/bundles", "tag"], ["Templates", "/admin/templates", "heart"], ["Homepage", "/admin/homepage", "spark"], ["Orders", "/admin/orders", "truck"], ["Print orders", "/admin/fulfillment", "bag"], ["Customers", "/admin/customers", "user"], ["Messages", "/admin/messages", "mail"], ["Discounts", "/admin/discounts", "tag"], ["Account", "/admin/account", "user"], ["Settings", "/admin/settings", "edit"]];
 
 export function AdminShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();

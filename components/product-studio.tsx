@@ -9,6 +9,7 @@ import { LoadingButton, holdWhileNavigating } from "@/components/loading-button"
 import { PageIntro, SiteFooter, SiteHeader } from "@/components/site";
 import { MAGNET_SAMPLE_PHOTOS } from "@/lib/data";
 import { captureStudioPreview } from "@/lib/capture-preview";
+import { bundleVariantFromUrl, useBundleMode } from "@/lib/bundle-mode";
 import { trackPixel } from "@/lib/meta-pixel";
 import { CROP_LIMITS, DEFAULT_CROP, cropRect, mmToPx, normalizeCrop, normalizeMugCrops, type ImageCrop, type MugCrops } from "@/lib/crop";
 import { studioPhotoTarget, unavailableCombination } from "@/lib/pod/catalog";
@@ -135,6 +136,8 @@ function useStudioCart(kind: StudioProductKind) {
   const delivery = useSelector((state: RootState) => state.cart.card.delivery);
   const [editId, setEditId] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
+  // Opened from a promotional pack: the product is added for that pack (lib/bundles.ts).
+  const pack = useBundleMode();
 
   useEffect(() => { setEditId(new URLSearchParams(window.location.search).get("edit")); }, []);
   const editingItem = editId ? items.find((item) => item.id === editId && item.product?.productKind === kind) : undefined;
@@ -148,12 +151,15 @@ function useStudioCart(kind: StudioProductKind) {
     try {
       // The studio's own picture of the finished design, kept with the item for the cart and order pages.
       const preview = await captureStudioPreview();
-      const draft = { id: editingItem?.id, quantity: editingItem?.quantity, product: { ...product, preview }, card: { ...defaultCardCustomization(), delivery } };
+      // A pack's product keeps its pack and the quantity the pack defines; editing keeps the pack it was in.
+      const bundle = pack ? { id: pack.bundle.id, itemId: pack.item.id, instance: pack.instance, name: pack.bundle.name } : editingItem?.bundle ?? null;
+      const draft = { id: editingItem?.id, quantity: pack ? pack.item.quantity : editingItem?.quantity, bundle, product: { ...product, preview }, card: { ...defaultCardCustomization(), delivery } };
       // No account needed: a guest's cart is kept in this browser and merged into their account if they sign
       // in later (components/cart-synchronizer.tsx); they can also pay as a guest (app/checkout/page.tsx).
       if (!editingItem) trackPixel("AddToCart", { content_ids: [product.productId], content_name: product.name, content_type: "product", currency: "EUR", value: product.priceCents / 100, contents: [{ id: product.productId, quantity: 1 }] });
       dispatch(saveCartItem(draft));
-      router.push("/cart");
+      // A pack's product goes back to its pack, to customise the next one.
+      router.push(bundle ? `/bundles/${pack?.bundle.slug ?? bundle.id}?instance=${encodeURIComponent(bundle.instance)}` : "/cart");
       // Stay busy (button disabled) while the cart page loads; restored if it never does.
       await holdWhileNavigating();
     } finally {
@@ -174,9 +180,11 @@ const optionDefaults = (product: CatalogProduct) => Object.fromEntries(product.o
 function useStudioCatalog(kind: StudioProductKind) {
   const catalog = useCatalogProducts(kind);
   const [requestedId, setRequestedId] = useState<string | null>(null);
+  // Customising a product of a promotional pack: the pack fixes the size.
+  const [lockedVariantId, setLockedVariantId] = useState<string | null>(null);
   const [config, setConfig] = useState<{ productId: string | null; variantId: string | null; options: Record<string, string> }>({ productId: null, variantId: null, options: {} });
 
-  useEffect(() => { setRequestedId(new URLSearchParams(window.location.search).get("product")); }, []);
+  useEffect(() => { setRequestedId(new URLSearchParams(window.location.search).get("product")); setLockedVariantId(bundleVariantFromUrl()); }, []);
 
   const requested = requestedId ? catalog.products.find((product) => product.id === requestedId) || null : null;
   const unavailable = Boolean(requestedId && !catalog.loading && !catalog.error && !requested);
@@ -186,6 +194,11 @@ function useStudioCatalog(kind: StudioProductKind) {
     if (!selected || config.productId === selected.id) return;
     setConfig({ productId: selected.id, variantId: selected.variants[0]?.id ?? null, options: optionDefaults(selected) });
   }, [selected, config.productId]);
+
+  // The pack's size, once the product is known (a size that no longer exists is ignored: the server refuses it).
+  useEffect(() => {
+    if (lockedVariantId && selected?.variants.some((item) => item.id === lockedVariantId) && config.productId === selected.id && config.variantId !== lockedVariantId) setConfig((value) => ({ ...value, variantId: lockedVariantId }));
+  }, [lockedVariantId, selected, config.productId, config.variantId]);
 
   const select = (product: CatalogProduct) => {
     setRequestedId(product.id);
@@ -214,7 +227,9 @@ function useStudioCatalog(kind: StudioProductKind) {
   // Mugs and phone cases are checked against their own colour / model lists instead.
   const checksSizes = Boolean(selected && selected.kind !== "MUG" && selected.kind !== "PHONE_CASE");
   const combination = (variantName: string | null, options: Record<string, string>) => selected ? unavailableCombination({ kind: selected.kind, provider: podProviderFor(selected.kind, selected.metadata?.provider), productName: selected.name, variantName, podSku: null, options, photoCount: 1, cardSize: null, cardSku: null }) : null;
-  const variants = selected ? selected.variants.filter((item) => !checksSizes || combination(item.name, config.options)?.reason !== "size") : [];
+  // While customising a pack's product only the pack's size is offered.
+  const lockedAvailable = Boolean(lockedVariantId && selected?.variants.some((item) => item.id === lockedVariantId));
+  const variants = selected ? selected.variants.filter((item) => (!lockedAvailable || item.id === lockedVariantId) && (!checksSizes || combination(item.name, config.options)?.reason !== "size")) : [];
 
   useEffect(() => {
     if (!selected || config.productId !== selected.id || !checksSizes) return;
@@ -404,7 +419,9 @@ function StudioShell({
   variantName?: VariantName;
   hideOption?: OptionFilter;
   internalLinks?: React.ReactNode;
-}) {  // Same rule as the print-file check on the server (lib/print-quality.ts): a photo far too small cannot be
+}) {
+  const pack = useBundleMode();
+  // Same rule as the print-file check on the server (lib/print-quality.ts): a photo far too small cannot be
   // ordered; a small one can, once the customer confirms they accept a less sharp print — the order is
   // then sent to the print shop automatically.
   const photoSizes = usePhotoSizes(givenAction?.photos || []);
@@ -431,7 +448,7 @@ function StudioShell({
   const qualityConfirm = check && !givenAction?.hint && !unavailableHint ? <p role="status" className={`mb-4 rounded-2xl border p-3.5 text-xs leading-5 ${check.level === "too_small" ? "border-[#f3c6c2] bg-[#fff0e8] text-[#a23a49]" : "border-[#f1d9a8] bg-[#fff8ea] text-[#6b4a00]"}`}>
     <b>{es ? `${whichPhoto(check.index)} tiene poca resolución (${check.size.width} × ${check.size.height} px)` : `${whichPhoto(check.index)} tem pouca resolução (${check.size.width} × ${check.size.height} px)`}{check.level === "too_small" ? (es ? " y puede imprimirse pixelada." : " e pode ficar pixelizada.") : (es ? ": se imprimirá algo menos nítida que en la vista previa." : ": ficará um pouco menos nítida do que na pré-visualização.")}</b> {es ? `Puedes continuar igualmente. Para el mejor resultado, sube una foto de al menos ${check.minimum.width} × ${check.minimum.height} px${zoomed ? " o reduce el zoom" : ""}.` : `Podes continuar na mesma. Para o melhor resultado, carrega uma foto de pelo menos ${check.minimum.width} × ${check.minimum.height} px${zoomed ? " ou reduz o zoom" : ""}.`}
   </p> : null;
-  return <><SiteHeader /><main className="bg-[#fffaf5] py-12 md:py-20"><div className="container"><PageIntro eyebrow={eyebrow} title={title} body={body} detail={detail} /> 
+  return <><SiteHeader /><main className="bg-[#fffaf5] py-12 md:py-20"><div className="container">{pack && <div role="status" data-testid="pack-banner" className="mb-8 flex flex-col gap-2 rounded-2xl border border-[#f1d9a8] bg-[#fff8ea] px-5 py-4 text-sm text-[#6b4a00] sm:flex-row sm:items-center sm:justify-between"><span><b>{es ? "Pack" : "Pack"} «{pack.bundle.name}»</b> · {es ? `producto ${pack.step} de ${pack.total}: personaliza ` : `produto ${pack.step} de ${pack.total}: personaliza `}<b>{pack.item.name}</b>{pack.item.variantName ? ` (${pack.item.variantName})` : ""}{pack.item.quantity > 1 ? ` × ${pack.item.quantity}` : ""}</span><Link href={`/bundles/${pack.bundle.slug}?instance=${encodeURIComponent(pack.instance)}`} className="shrink-0 font-black underline underline-offset-4">{es ? "Volver al pack" : "Voltar ao pack"}</Link></div>}<PageIntro eyebrow={eyebrow} title={title} body={body} detail={detail} /> 
     {internalLinks && (
   <div className="mt-4 text-center text-sm leading-6 text-[#68718a]">
     {internalLinks}
@@ -439,7 +456,7 @@ function StudioShell({
 )}
     <div className="mt-10 grid gap-7 lg:grid-cols-[.78fr_1.22fr] lg:items-start"><section className="order-2 rounded-[24px] border border-[#eadfd8] bg-white p-5 sm:p-7 lg:order-1">
       <div className="flex items-center justify-between border-b border-[#eadfd8] pb-5"><div><p className="text-[10px] font-black uppercase tracking-[.16em] text-[#ee5264]">{es ? "TUS OPCIONES" : "AS TUAS OPÇÕES"}</p>
-        <h2 className="mt-1 text-lg font-black">{optionsTitle ?? (es ? "Hazlo a tu manera" : "Faz à tua maneira")}</h2></div><span className="rounded-full bg-[#fff0e8] px-3 py-1.5 text-xs font-black text-[#ee5264]">{catalogPriceChip(studio, es)}</span></div><CatalogControls studio={studio} es={es} sizeLabel={sizeLabel} variantName={variantName} hideOption={hideOption} />{studio.selected && controls}<div className="mt-7 border-t border-[#eadfd8] pt-5">{action ? <>{qualityConfirm}<LoadingButton onClick={() => action.onClick()} loading={action.busy} disabled={action.disabled} loadingLabel={action.label} errorMessage={es ? "No se pudo añadir el producto a la cesta. Inténtalo de nuevo." : "Não foi possível adicionar o produto ao carrinho. Tenta novamente."} className="focus-ring flex w-full items-center justify-center gap-2 rounded-full bg-[#ee5264] px-5 py-3.5 text-sm font-black text-white transition hover:bg-[#d83d54] disabled:cursor-not-allowed disabled:opacity-60">{action.label} <Icon name="arrow" size={16} /></LoadingButton>{action.hint && <p className="mt-3 text-center text-[11px] font-bold text-[#9297a4]">{action.hint}</p>}</> : <button type="button" disabled className="flex w-full cursor-not-allowed items-center justify-center gap-2 rounded-full bg-[#ee5264] px-5 py-3.5 text-sm font-black text-white opacity-50">{es ? "Añadir a la cesta" : "Adicionar ao carrinho"}</button>}</div></section><section className="order-1 rounded-[26px] bg-[#f5ece5] p-4 sm:p-8 lg:sticky lg:top-28 lg:order-2"><div className="mb-5 flex items-center justify-between"><span className="text-[10px] uppercase tracking-[.18em] text-[#7b7180]">{es ? "VISTA PREVIA" : "PRÉ-VISUALIZAÇÃO"}</span><span className="flex items-center gap-1.5 text-[11px] font-bold text-[#59627b]"><Icon name="check" size={13} /> {es ? "Se actualiza al instante" : "Atualiza de imediato"}</span></div><div data-studio-preview>{preview}</div></section></div><div className="mt-8 text-center"><Link href="/#categories" className="text-xs font-black text-[#737b90] underline underline-offset-4 hover:text-[#ee5264]">← {es ? "Volver a todos los productos" : "Voltar a todos os produtos"}</Link></div></div></main>{studio.catalog.products.length > 1 && <PublishedProducts catalog={studio.catalog} title={catalogTitle} es={es} selectedId={studio.selected?.id} onSelect={(product) => studio.select(product)} />}<SiteFooter /></>;
+        <h2 className="mt-1 text-lg font-black">{optionsTitle ?? (es ? "Hazlo a tu manera" : "Faz à tua maneira")}</h2></div><span className="rounded-full bg-[#fff0e8] px-3 py-1.5 text-xs font-black text-[#ee5264]">{catalogPriceChip(studio, es)}</span></div><CatalogControls studio={studio} es={es} sizeLabel={sizeLabel} variantName={variantName} hideOption={hideOption} />{studio.selected && controls}<div className="mt-7 border-t border-[#eadfd8] pt-5">{action ? <>{qualityConfirm}<LoadingButton onClick={() => action.onClick()} loading={action.busy} disabled={action.disabled} loadingLabel={action.label} errorMessage={es ? "No se pudo añadir el producto a la cesta. Inténtalo de nuevo." : "Não foi possível adicionar o produto ao carrinho. Tenta novamente."} className="focus-ring flex w-full items-center justify-center gap-2 rounded-full bg-[#ee5264] px-5 py-3.5 text-sm font-black text-white transition hover:bg-[#d83d54] disabled:cursor-not-allowed disabled:opacity-60">{action.label} <Icon name="arrow" size={16} /></LoadingButton>{action.hint && <p className="mt-3 text-center text-[11px] font-bold text-[#9297a4]">{action.hint}</p>}</> : <button type="button" disabled className="flex w-full cursor-not-allowed items-center justify-center gap-2 rounded-full bg-[#ee5264] px-5 py-3.5 text-sm font-black text-white opacity-50">{es ? "Añadir a la cesta" : "Adicionar ao carrinho"}</button>}</div></section><section className="order-1 rounded-[26px] bg-[#f5ece5] p-4 sm:p-8 lg:sticky lg:top-28 lg:order-2"><div className="mb-5 flex items-center justify-between"><span className="text-[10px] uppercase tracking-[.18em] text-[#7b7180]">{es ? "VISTA PREVIA" : "PRÉ-VISUALIZAÇÃO"}</span><span className="flex items-center gap-1.5 text-[11px] font-bold text-[#59627b]"><Icon name="check" size={13} /> {es ? "Se actualiza al instante" : "Atualiza de imediato"}</span></div><div data-studio-preview>{preview}</div></section></div><div className="mt-8 text-center"><Link href="/#categories" className="text-xs font-black text-[#737b90] underline underline-offset-4 hover:text-[#ee5264]">← {es ? "Volver a todos los productos" : "Voltar a todos os produtos"}</Link></div></div></main>{!pack && studio.catalog.products.length > 1 && <PublishedProducts catalog={studio.catalog} title={catalogTitle} es={es} selectedId={studio.selected?.id} onSelect={(product) => studio.select(product)} />}<SiteFooter /></>;
 }
 
 // Restores a cart line opened with ?edit=<id>.

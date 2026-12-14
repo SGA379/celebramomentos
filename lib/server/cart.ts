@@ -15,6 +15,7 @@ export function toCartItem(line: { id: string; quantity: number; productId?: str
   return {
     id: line.id,
     quantity: line.quantity,
+    bundle: payload.bundle ?? null,
     // The payload keeps the product id so a line still points at its product
     // (and is rejected) after the product row is deleted and the relation is nulled.
     productId: line.productId || payload.productId || null,
@@ -31,6 +32,7 @@ export function cartItemFromInput(input: z.infer<typeof cartLineSchema>): CartIt
   return {
     id: input.id || "",
     quantity: input.quantity,
+    bundle: input.bundle ?? null,
     productId: input.productId || null,
     product: input.product ?? null,
     productPriceCents: input.productPriceCents ?? null,
@@ -53,7 +55,10 @@ function canonical(value: unknown): unknown {
 
 export function cartLineFingerprint(item: CartItem, resolved: ResolvedCartLine) {
   const product = resolved.product ? { ...resolved.product, preview: null } : null;
-  const identity = canonical({ productId: resolved.productId, templateSlug: resolved.templateSlug, product, card: item.card });
+  // A line of a pack is a different line from the same product bought on its own, and two copies of a pack
+  // stay apart. Lines outside a pack keep exactly the fingerprint they always had.
+  const bundle = item.bundle ? { id: item.bundle.id, itemId: item.bundle.itemId, instance: item.bundle.instance } : undefined;
+  const identity = canonical({ productId: resolved.productId, templateSlug: resolved.templateSlug, product, card: item.card, ...(bundle ? { bundle } : {}) });
   return createHash("sha256").update(JSON.stringify(identity)).digest("hex");
 }
 
@@ -70,6 +75,7 @@ function lineData(customerId: string, item: CartItem, resolved: ResolvedCartLine
     productPriceCents: resolved.productPriceCents,
     productName: resolved.productName,
     card: item.card,
+    ...(item.bundle ? { bundle: item.bundle } : {}),
   } satisfies Omit<CartItem, "id" | "quantity">;
   return {
     customerId,

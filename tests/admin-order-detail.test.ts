@@ -42,7 +42,7 @@ describe("itemCustomization", () => {
   });
 
   it("is empty for an item with nothing saved", () => {
-    expect(itemCustomization(null)).toEqual({ kind: null, preview: null, detail: null, options: [], photos: [], pages: [], cardSize: null });
+    expect(itemCustomization(null)).toEqual({ bundle: null, kind: null, preview: null, detail: null, options: [], photos: [], pages: [], cardSize: null });
   });
 });
 

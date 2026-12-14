@@ -14,6 +14,8 @@ const text = (value: unknown) => (typeof value === "string" && value.trim() ? va
 // (a calendar keeps an empty month as null) and, for cards, the pages rendered at checkout. Only https links
 // are returned. Reference only: what is sent to the print shop is the item's print files (podArtwork).
 export type ItemCustomization = {
+  // The promotional pack this line was bought in (set when the order was placed, lib/server/checkout.ts).
+  bundle: { id: string; name: string; instance: string; savingsCents: number } | null;
   kind: string | null;
   preview: string | null;
   detail: string | null;
@@ -29,7 +31,9 @@ export function itemCustomization(personalization: unknown): ItemCustomization {
   const catalog = product.kind === "CATALOG";
   const card = asObject(data.card);
   const panels = asObject(card.design).panels;
+  const pack = asObject(data.bundle);
   return {
+    bundle: text(pack.id) && text(pack.instance) ? { id: text(pack.id)!, name: text(pack.name) || "Pack", instance: text(pack.instance)!, savingsCents: Number.isFinite(Number(pack.savingsCents)) ? Math.max(0, Math.round(Number(pack.savingsCents))) : 0 } : null,
     kind: catalog ? text(product.productKind) : Object.keys(card).length ? "POSTCARD" : null,
     preview: itemPreview(personalization),
     detail: catalog ? text(product.detail) : null,
