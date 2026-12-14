@@ -105,6 +105,7 @@ model Product {
   options         PersonalizationOption[]
   orderItems      OrderItem[]
   cartLines       CartLine[]
+  bundleItems     BundleItem[]
   createdAt       DateTime      @default(now())
   updatedAt       DateTime      @updatedAt
   @@index([kind, active])
@@ -123,6 +124,7 @@ model ProductVariant {
   createdAt      DateTime @default(now())
   updatedAt      DateTime @updatedAt
   orderItems     OrderItem[]
+  bundleItems    BundleItem[]
   @@index([productId, active])
 }
 
@@ -450,6 +452,92 @@ model ContactMessage {
   createdAt  DateTime  @default(now())
   updatedAt  DateTime  @updatedAt
   @@index([status, createdAt])
+}
+
+enum BundleStatus {
+  DRAFT
+  ACTIVE
+  ARCHIVED
+}
+
+// A promotional pack: several products sold together at one special price. It is only a price rule: each
+// product still travels as its own cart and order line (own variant, customization and print shop), and the
+// pack's saving is applied by the server when every product of one pack is in the cart (lib/bundles.ts).
+model Bundle {
+  id          String       @id @default(cuid())
+  slug        String       @unique
+  name        String
+  description String?
+  // Promotional picture (an uploaded https URL).
+  imageUrl    String?
+  // What the whole pack costs.
+  priceCents  Int
+  // DRAFT: being prepared / switched off. ACTIVE: on sale (inside startsAt..endsAt, when set). ARCHIVED: retired.
+  status      BundleStatus @default(DRAFT)
+  startsAt    DateTime?
+  endsAt      DateTime?
+  items       BundleItem[]
+  createdAt   DateTime     @default(now())
+  updatedAt   DateTime     @updatedAt
+  @@index([status, startsAt, endsAt])
+}
+
+model BundleItem {
+  id        String          @id @default(cuid())
+  bundleId  String
+  bundle    Bundle          @relation(fields: [bundleId], references: [id], onDelete: Cascade)
+  // A product (and size) that is part of a pack cannot be deleted until it is taken out of the pack: removing
+  // it silently would sell the pack at the same price with fewer products.
+  productId String
+  product   Product         @relation(fields: [productId], references: [id], onDelete: Restrict)
+  // The size the pack includes (required when the product has sizes).
+  variantId String?
+  variant   ProductVariant? @relation(fields: [variantId], references: [id], onDelete: Restrict)
+  quantity  Int             @default(1)
+  sortOrder Int             @default(0)
+  @@index([bundleId, sortOrder])
+  @@index([productId])
+  @@index([variantId])
+}
+
+enum MarketingStatus {
+  SUBSCRIBED
+  UNSUBSCRIBED
+}
+
+// Whether an email address agreed to promotional emails. Kept apart from orders and customer accounts: a
+// row exists only for someone who was asked, and it is created only when they ticked the box (never by a
+// purchase alone). The row holds the current choice; MarketingConsentEvent keeps every change.
+model MarketingConsent {
+  id               String                  @id @default(cuid())
+  // Lower case; the same address is one row, whether it buys as a guest or with an account.
+  email            String                  @unique
+  name             String?
+  status           MarketingStatus
+  // Secret part of the unsubscribe link in every promotional email.
+  unsubscribeToken String                  @unique
+  // When they last agreed / withdrew.
+  consentedAt      DateTime?
+  unsubscribedAt   DateTime?
+  events           MarketingConsentEvent[]
+  createdAt        DateTime                @default(now())
+  updatedAt        DateTime                @updatedAt
+  @@index([status])
+}
+
+// Append-only record of each opt-in and opt-out, with where it happened and the exact wording shown.
+model MarketingConsentEvent {
+  id          String           @id @default(cuid())
+  consentId   String
+  consent     MarketingConsent @relation(fields: [consentId], references: [id], onDelete: Cascade)
+  action      MarketingStatus
+  // "checkout", "account" or "unsubscribe-link".
+  source      String
+  // The sentence the customer agreed to, as shown at the time.
+  statement   String?
+  orderNumber String?
+  createdAt   DateTime         @default(now())
+  @@index([consentId, createdAt])
 }
 
 model SiteContent {

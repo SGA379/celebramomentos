@@ -11,6 +11,13 @@ export const dynamic = "force-dynamic";
 // Orders with their payment and print statuses. Print statuses not read from the print shop for a few
 // minutes are refreshed first, so the page shows the latest without any button.
 // `?view=archived` lists the archived orders instead of the active ones (the default).
+// The savings of the promotional packs in an order: each pack counted once, whatever number of lines it has.
+function packSavings(items: { bundle: { id: string; instance: string; savingsCents: number } | null }[]) {
+  const groups = new Map<string, number>();
+  for (const item of items) if (item.bundle) groups.set(`${item.bundle.id}:${item.bundle.instance}`, item.bundle.savingsCents);
+  return Array.from(groups.values()).reduce((sum, cents) => sum + cents, 0);
+}
+
 export async function GET(request: NextRequest) {
   const { error } = await requireAdmin(["OWNER", "ADMIN", "EDITOR"]);
   if (error) return error;
@@ -47,7 +54,8 @@ export async function GET(request: NextRequest) {
           archivedAt: order.archivedAt ? order.archivedAt.toISOString() : null,
           payment: order.payments[0] ? { provider: order.payments[0].provider, status: order.payments[0].status } : null,
           fulfillments: prints.map(({ orderId: _orderId, tracking: _tracking, ...item }) => item),
-          totals: { subtotal: order.subtotalCents / 100, shipping: order.shippingCents / 100, discount: order.discountCents / 100, total: order.totalCents / 100, currency: order.currency },
+          // discount = pack savings + the discount code's; packSavings is the first part (each pack counted once).
+          totals: { subtotal: order.subtotalCents / 100, shipping: order.shippingCents / 100, discount: order.discountCents / 100, packSavings: packSavings(items) / 100, total: order.totalCents / 100, currency: order.currency },
           // The customer account the order belongs to (guest checkouts have none). Never the password hash.
           customer: order.customer ? { name: order.customer.name, email: order.customer.email, phone: order.customer.phone } : null,
           billingAddress: billing,

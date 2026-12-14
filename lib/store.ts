@@ -1,5 +1,6 @@
 "use client";
 
+import type { BundleRef } from "./bundles";
 import { configureStore, createSlice, Middleware, PayloadAction } from "@reduxjs/toolkit";
 import { CARD_SIZE_IDS, DEFAULT_CARD_SIZE, DELIVERY_METHOD, resolveFrameId, type CardSize, type DeliveryMethod, type DesignCategoryId, type RecipientMode } from "./data";
 import type { ImageCrop, MugCrops } from "./crop";
@@ -90,6 +91,9 @@ export type ProductSelection = CatalogSelection;
 export type CartItem = {
   id: string;
   quantity: number;
+  // Set when this line was added for a promotional pack (lib/bundles.ts). The pack's saving is decided by the
+  // server from the lines of one pack instance; the browser never sets a price.
+  bundle?: BundleRef | null;
   productId?: string | null;
   product?: ProductSelection | null;
   // Cards created from an admin product: display snapshot of the product price/name.
@@ -214,6 +218,7 @@ const cartSlice = createSlice({
       const item: CartItem = {
         id,
         quantity: Math.max(1, action.payload.quantity || 1),
+        bundle: action.payload.bundle ?? null,
         productId: action.payload.productId || null,
         product: action.payload.product ? { ...action.payload.product, photos: [...action.payload.product.photos] } : null,
         productPriceCents: action.payload.productPriceCents ?? null,
@@ -265,6 +270,7 @@ const cartSlice = createSlice({
           .map((item): CartItem => ({
             id: item.id,
             quantity: Math.max(1, item.quantity || 1),
+            bundle: item.bundle ?? null,
             productId: item.productId ?? null,
             product: item.product ?? null,
             productPriceCents: item.productPriceCents ?? null,

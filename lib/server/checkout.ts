@@ -3,11 +3,15 @@ import { Prisma } from "@prisma/client";
 import type { z } from "zod";
 import { describeProductSelection } from "@/lib/cart";
 import { DELIVERY_METHOD, cardSizeText } from "@/lib/data";
-import type { CartItem } from "@/lib/store";
+import { shippingSurcharges, surchargeTotalCents } from "@/lib/shipping-surcharge";
+import type { CartItem, ProductSelection } from "@/lib/store";
 import { cartItemFromInput, toCartItem } from "./cart";
 import { deliveryCents, ensureCatalog, resolveCartLine } from "./catalog";
 import { evaluateDiscount, normalizeDiscountCode } from "./discounts";
 import { CatalogError } from "./errors";
+import { recordMarketingConsent } from "./marketing";
+import { priceCartBundles } from "./bundles";
+import { itemProvider } from "./orders";
 import { prisma } from "./prisma";
 import { customerCheckoutSchema, guestCheckoutSchema } from "./validation";
 import { siteUrl } from "./site-url";
@@ -15,6 +19,15 @@ import { siteUrl } from "./site-url";
 type CheckoutInput = z.infer<typeof customerCheckoutSchema>;
 
 export type CheckoutLine = { name: string; quantity: number; unitPriceCents: number };
+
+// Cards are printed by Prodigi (stored as the order item's `provider`).
+const CARD_PROVIDER = "PRODIGI";
+
+// The print shop a priced cart line will be sent to: the rule fulfillment uses (lib/server/orders.ts
+// itemProvider, the same as lib/pod/fulfillment.ts planItem) applied to what the order item stores.
+export function checkoutLineProvider(resolved: { product: ProductSelection | null }) {
+  return itemProvider({ personalization: resolved.product ? { product: resolved.product } : { card: { printed: true }, provider: CARD_PROVIDER } });
+}
 
 // The checkout request of a signed-in customer (their stored cart) or of a guest (the cart lines in the
 // request). A signed-in customer always uses their account, even if this browser also has a guest session.
@@ -37,14 +50,32 @@ export async function createPendingOrder({ customerId, guestItems, input, idempo
   if (!cartLines.length) throw new CatalogError("Tu cesta está vacía. Añade un producto antes de pagar.", 400);
   const priced = await Promise.all(cartLines.map(async ({ line, item }) => ({ line, item, resolved: await resolveCartLine(item) })));
   const subtotalCents = priced.reduce((sum, { line, resolved }) => sum + resolved.unitPriceCents * line.quantity, 0);
+  // Promotional packs: when every product of a pack is in the order, the pack's price replaces the products'
+  // own prices. The lines keep their normal prices (each is still its own print order); the saving is taken
+  // off the order like a discount, and the delivery rate follows what is actually paid for the products.
+  const bundlePricing = await priceCartBundles(priced.map(({ line, item, resolved }) => ({ id: line.id, quantity: line.quantity, productId: resolved.product?.productId ?? null, variantId: resolved.product?.variantId ?? null, unitPriceCents: resolved.unitPriceCents, bundle: item.bundle ?? null })));
+  const bundleSavingsCents = bundlePricing.savingsCents;
+  const packGroups = bundlePricing.groups.filter((group) => group.complete);
+  const packOf = new Map(packGroups.flatMap((group) => group.lineIds.map((id) => [id, group] as const)));
+  const payableSubtotalCents = subtotalCents - bundleSavingsCents;
   // A single delivery option: whatever an old cart line says, new orders use (and pay for) it.
   const deliveryMethod = DELIVERY_METHOD;
-  const shippingCents = await deliveryCents(deliveryMethod, subtotalCents);
+  // Delivery = the delivery rate (free from the set amount) + the islands' extra charge, once per print
+  // shop shipment (lib/shipping-surcharge.ts), from the shops of the lines priced above and the address.
+  const baseShippingCents = await deliveryCents(deliveryMethod, payableSubtotalCents);
+  const surcharges = shippingSurcharges(priced.map(({ resolved }) => checkoutLineProvider(resolved)), input);
+  const shippingCents = baseShippingCents + surchargeTotalCents(surcharges);
   const requestedCode = normalizeDiscountCode(input.discountCode);
   const templateSlugs = priced.map(({ resolved }) => resolved.templateSlug).filter((slug): slug is string => Boolean(slug));
   const templates = await prisma.postcardTemplate.findMany({ where: { slug: { in: templateSlugs } } });
   const templateBySlug = Object.fromEntries(templates.map((template) => [template.slug, template]));
+  const packName = (row: (typeof priced)[number]) => packOf.get(row.line.id)?.name;
   const lineName = (row: (typeof priced)[number]) => {
+    const name = baseLineName(row);
+    const pack = packName(row);
+    return pack ? `Pack «${pack}» · ${name}` : name;
+  };
+  const baseLineName = (row: (typeof priced)[number]) => {
     const { resolved } = row;
     if (resolved.product) { const described = describeProductSelection(resolved.product); return `${described.name} · ${described.detail}`; }
     const name = resolved.productName || (resolved.templateSlug && templateBySlug[resolved.templateSlug]?.name) || "Producto personalizado";
@@ -55,11 +86,18 @@ export async function createPendingOrder({ customerId, guestItems, input, idempo
   // transaction, so a code with a usage limit cannot be used past it by simultaneous checkouts).
   // An unknown, disabled, expired or used-up code stops the checkout with a clear message: it is
   // never silently dropped, and nothing the browser sends can set an amount.
+  // What an order line keeps of the pack it was bought in (shown to the admin and in the order).
+  const packMark = (row: (typeof priced)[number]) => {
+    const group = packOf.get(row.line.id);
+    return group && row.item.bundle ? { bundle: { id: group.bundleId, name: group.name, instance: group.instance, itemId: row.item.bundle.itemId, savingsCents: group.savingsCents } } : {};
+  };
   const place = async (db: Prisma.TransactionClient | typeof prisma) => {
-    const verdict = requestedCode ? await evaluateDiscount(db, requestedCode, { subtotalCents, shippingCents, customerId }) : null;
+    const verdict = requestedCode ? await evaluateDiscount(db, requestedCode, { subtotalCents: payableSubtotalCents, shippingCents, customerId }) : null;
     if (verdict && !verdict.ok) throw new CatalogError(verdict.message, 400);
     const discount = verdict?.ok ? verdict.discount : null;
-    const discountCents = verdict?.ok ? verdict.discountCents : 0;
+    // The pack saving and the code's discount are both taken off; order.discountCents is their sum.
+    const codeDiscountCents = verdict?.ok ? verdict.discountCents : 0;
+    const discountCents = bundleSavingsCents + codeDiscountCents;
     const totalCents = Math.max(0, subtotalCents + shippingCents - discountCents);
     const order = await db.order.create({
     data: {
@@ -78,10 +116,10 @@ export async function createPendingOrder({ customerId, guestItems, input, idempo
         const productLink = resolved.productId ? { productId: resolved.productId } : {};
         if (resolved.product) {
           const variantLink = resolved.product.kind === "CATALOG" && resolved.product.variantId ? { variantId: resolved.product.variantId } : {};
-          return { ...productLink, ...variantLink, name: lineName(row), quantity: line.quantity, unitPriceCents: resolved.unitPriceCents, personalization: { product: resolved.product, delivery: deliveryMethod } as Prisma.InputJsonValue };
+          return { ...productLink, ...variantLink, name: lineName(row), quantity: line.quantity, unitPriceCents: resolved.unitPriceCents, personalization: { product: resolved.product, delivery: deliveryMethod, ...packMark(row) } as Prisma.InputJsonValue };
         }
         const template = resolved.templateSlug ? templateBySlug[resolved.templateSlug] : null;
-        return { ...productLink, ...(template ? { templateId: template.id } : {}), name: lineName(row), quantity: line.quantity, unitPriceCents: resolved.unitPriceCents, personalization: { templateSlug: item.card.templateId, card: item.card, cardSize: item.card.size, provider: "PRODIGI", sku: resolved.cardSizeSku, delivery: deliveryMethod } as Prisma.InputJsonValue };
+        return { ...productLink, ...(template ? { templateId: template.id } : {}), name: lineName(row), quantity: line.quantity, unitPriceCents: resolved.unitPriceCents, personalization: { templateSlug: item.card.templateId, card: item.card, cardSize: item.card.size, provider: CARD_PROVIDER, sku: resolved.cardSizeSku, delivery: deliveryMethod } as Prisma.InputJsonValue };
       }) },
       payments: { create: { amountCents: totalCents, currency: "eur", provider } },
       ...(discount ? { discountUsages: { create: { discountId: discount.id } } } : {}),
@@ -99,8 +137,14 @@ export async function createPendingOrder({ customerId, guestItems, input, idempo
     throw reason;
   }
   const { order, discountCents, totalCents, discountCode } = placed;
+  // Only a customer who ticked the box is put on the marketing list; the order itself never depends on it.
+  if (input.marketingConsent === true) {
+    await recordMarketingConsent({ email: input.email, name: input.name, source: "checkout", orderNumber: order.number }).catch((reason) => {
+      console.error("[marketing] could not record the consent from checkout", reason instanceof Error ? reason.message.slice(0, 200) : "unknown");
+    });
+  }
   const lines: CheckoutLine[] = priced.map((row) => ({ name: lineName(row), quantity: row.line.quantity, unitPriceCents: row.resolved.unitPriceCents }));
-  return { order, lines, subtotalCents, shippingCents, discountCents, discountCode, totalCents, deliveryMethod };
+  return { order, lines, subtotalCents, baseShippingCents, surcharges, shippingCents, discountCents, bundleSavingsCents, bundleNames: Array.from(new Set(packGroups.map((group) => group.name))), discountCode, totalCents, deliveryMethod };
 }
 
 export async function markOrderFailed(orderId: string, status: "FAILED" | "CANCELLED", detail: string) {

@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { getPublicBundles } from "@/lib/server/bundles";
 import { getHomepageImages } from "@/lib/server/settings";
 import Home from "./home-client";
 
@@ -18,5 +19,7 @@ export const metadata: Metadata = {
 export default async function HomePage() {
   // If the database is unreachable the page still shows its built-in images.
   const homepageImages = await getHomepageImages().catch(() => ({}));
-  return <Home homepageImages={homepageImages} />;
+  // Promotional packs on sale (none: the section is not drawn). Never a reason for the page to fail.
+  const bundles = await getPublicBundles().catch(() => []);
+  return <Home homepageImages={homepageImages} bundles={bundles} />;
 }

@@ -101,6 +101,9 @@ async function resolveCatalogSelection(selection: CatalogSelection): Promise<Cat
   const requiredPhotos = requiredPhotoCount({ metadata, kind: selection.productKind }, variant);
   // Calendars: every month needs its own photo (the cover does not count as a month).
   if ((calendar ? photos.slice(0, CALENDAR_PHOTOS) : photos).filter(Boolean).length < requiredPhotos) throw new CatalogError(requiredPhotos === 1 ? "Sube tu fotografía para este producto." : `Sube ${requiredPhotos} fotografías para este producto.`, 400);
+  // A mug designed with the two-sided studio (it carries the framing of each side) is printed from two
+  // independent images, so both must be there; a one-image mug is only an older cart line (no framing).
+  if (selection.productKind === "MUG" && selection.mugCrops && !(photos[0] && photos[1])) throw new CatalogError("Sube una imagen para la parte frontal de la taza y otra para la trasera.", 400);
   return {
     ...selection,
     options,
