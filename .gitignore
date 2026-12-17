@@ -6,5 +6,5 @@ npm-debug.log*
 .vercel
 
 # Environment files hold secrets; only the placeholder template is committed
+.env*
 !.env.example
-config.bat
