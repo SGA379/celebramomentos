@@ -12,10 +12,10 @@ export async function GET() {
   try {
     const orders = await prisma.order.findMany({
       where: { customerId: customer.id },
-      include: { items: true, fulfillments: { select: { mode: true, status: true, carrier: true, trackingNumber: true, trackingUrl: true } } },
+      include: { items: true, fulfillments: { select: { mode: true, status: true, carrier: true, trackingNumber: true, trackingUrl: true, tracking: true, deliveredAt: true } } },
       orderBy: { createdAt: "desc" },
     });
-    return NextResponse.json({ orders: orders.map(serializeOrder) });
+    return NextResponse.json({ orders: orders.map((order) => serializeOrder(order)) });
   } catch (reason) {
     return handleApiError(reason);
   }

@@ -2,8 +2,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { PodApiError, podRequest, redact } from "@/lib/pod/http";
 import { INACTIVE_PROVIDER, podAdapter } from "@/lib/pod/providers";
 import { internationalPhone, printeersAdapter, printeersIdentifier, printeersStatus, splitName, splitStreet } from "@/lib/pod/providers/printeers";
-import { gelatoAdapter, parseGelatoOrder } from "@/lib/pod/providers/gelato";
-import { parsePrintfulOrder, printfulAdapter } from "@/lib/pod/providers/printful";
+import { checkGelatoApi, gelatoAdapter, gelatoRefusal, parseGelatoOrder } from "@/lib/pod/providers/gelato";
+import { checkPrintfulApi, parsePrintfulOrder, printfulAdapter } from "@/lib/pod/providers/printful";
 import { parseProdigiOrder, prodigiAdapter } from "@/lib/pod/providers/prodigi";
 import type { SubmissionInput } from "@/lib/pod/types";
 
@@ -30,6 +30,8 @@ const input = (mode: "draft" | "live", productRef = "M-MAG-FRI-3X2"): Submission
 });
 
 const saved = { ...process.env };
+// Creating, confirming or cancelling at Gelato / Printful only happens on the production deployment in live mode.
+const asProduction = () => Object.assign(process.env, { VERCEL_ENV: "production", POD_ORDER_MODE: "live" });
 beforeEach(() => {
   Object.assign(process.env, { PRODIGI_API_KEY: "live-key", PRODIGI_SANDBOX_API_KEY: "", GELATO_API_KEY: "gelato-key", PRINTFUL_PRIVATE_TOKEN: "pf-token", PRINTFUL_STORE_ID: "18975889", PRINTEERS_V1_TEST_API_KEY: "prt-test-key", PRINTEERS_V1_TEST_PARTNER_CODE: "TESTCODE", PRINTEERS_V1_API_KEY: "prt-live-key", PRINTEERS_V1_PARTNER_CODE: "LIVECODE", POD_WEBHOOK_SECRET: "s".repeat(32), NEXT_PUBLIC_APP_URL: "https://www.celebra-momentos.com" });
 });
@@ -71,6 +73,11 @@ describe("Prodigi", () => {
     expect(state).toMatchObject({ providerOrderId: "ord_1", status: "SUBMITTED" });
   });
 
+  it("does not endlessly retry a provider-account billing setup failure", async () => {
+    const { impl } = fakeFetch([{ status: 500, body: { outcome: "PaymentFailed", message: "No card details" } }]);
+    await expect(prodigiAdapter(impl).submit(input("live"))).rejects.toMatchObject({ retryable: false, message: expect.stringContaining("No card details") });
+  });
+
   it("reads production and tracking from the order", () => {
     expect(parseProdigiOrder({ id: "o", status: { stage: "InProgress", details: { inProduction: "InProgress" } } }).status).toBe("IN_PRODUCTION");
     expect(parseProdigiOrder({ id: "o", status: { stage: "Complete" }, shipments: [{ status: "Shipped", carrier: { name: "royalmail", service: "Tracked" }, tracking: { number: "RM1", url: "https://track/RM1" } }] })).toMatchObject({ status: "SHIPPED", trackingNumber: "RM1", trackingUrl: "https://track/RM1", carrier: "royalmail · Tracked" });
@@ -79,14 +86,51 @@ describe("Prodigi", () => {
 });
 
 describe("Gelato", () => {
-  it("creates drafts in draft mode and real orders in live mode", async () => {
-    const { impl, calls } = fakeFetch([{ status: 200, body: { id: "g1", orderType: "draft", fulfillmentStatus: "draft" } }, { status: 200, body: { id: "g2", orderType: "order", fulfillmentStatus: "created" } }]);
-    await gelatoAdapter(impl).submit(input("draft", "wall_hanging_poster_x"));
+  it("checks authenticated API connectivity through the supported read-only search API", async () => {
+    const { impl, calls } = fakeFetch([{ status: 200, body: { orders: [] } }]);
+    await expect(checkGelatoApi(impl)).resolves.toEqual({ state: "connected", detail: "Gelato API is authenticated and reachable" });
+    expect(calls[0].url).toBe("https://order.gelatoapis.com/v4/orders:search");
+    expect(calls[0].init.method).toBe("POST");
+    expect(headersOf(calls[0]).get("X-API-KEY")).toBe("gelato-key");
+    expect(bodyOf(calls[0])).toEqual({ limit: 1 });
+  });
+
+  it("reports missing API credentials separately from webhook setup", async () => {
+    delete process.env.GELATO_API_KEY;
+    const fetchImpl = vi.fn();
+    await expect(checkGelatoApi(fetchImpl)).resolves.toEqual({ state: "not_configured", detail: "GELATO_API_KEY is not set" });
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
+
+  it("reports API authentication or connectivity failures without changing webhook state", async () => {
+    const { impl } = fakeFetch([{ status: 401, body: { message: "invalid key" } }]);
+    await expect(checkGelatoApi(impl)).resolves.toMatchObject({ state: "unavailable", detail: expect.stringContaining("GELATO answered HTTP 401") });
+  });
+
+  it("does not treat an unexpected successful response as a connected API", async () => {
+    const { impl } = fakeFetch([{ status: 200, body: { ok: true } }]);
+    await expect(checkGelatoApi(impl)).resolves.toEqual({ state: "unavailable", detail: "Gelato returned an unexpected API response" });
+  });
+
+  it("outside production only validates the order with a quote (a dry run: nothing is created)", async () => {
+    const { impl, calls } = fakeFetch([{ status: 200, body: { quotes: [{ products: [{ itemReferenceId: "item1", price: 12.6, currency: "EUR" }] }] } }]);
+    const state = await gelatoAdapter(impl).submit(input("draft", "wall_hanging_poster_x"));
+    expect(calls).toHaveLength(1);
+    expect(calls[0].url).toBe("https://order.gelatoapis.com/v4/orders:quote");
+    expect(headersOf(calls[0]).get("X-API-KEY")).toBe("gelato-key");
+    expect(bodyOf(calls[0])).toMatchObject({ orderReferenceId: "CM-1-ABC-PRD", currency: "EUR", products: [{ productUid: "wall_hanging_poster_x", quantity: 2, files: [{ type: "default" }] }], recipient: { firstName: "Ana", lastName: "García López", country: "ES", postCode: "28001" } });
+    expect(state).toMatchObject({ providerOrderId: "dryrun_CM-1-ABC-PRD", status: "SUBMITTED", providerStatus: expect.stringContaining("dry run") });
+    // A quote Gelato refuses fails the dry run like a refused order would.
+    const refused = fakeFetch([{ status: 400, body: { message: "ProductUid is not supported" } }]);
+    await expect(gelatoAdapter(refused.impl).submit(input("draft", "wall_hanging_poster_bad"))).rejects.toMatchObject({ status: 400, retryable: false });
+  });
+
+  it("creates real orders on the production deployment in live mode", async () => {
+    asProduction();
+    const { impl, calls } = fakeFetch([{ status: 200, body: { id: "g2", orderType: "order", fulfillmentStatus: "created" } }]);
     await gelatoAdapter(impl).submit(input("live", "wall_hanging_poster_x"));
     expect(calls[0].url).toBe("https://order.gelatoapis.com/v4/orders");
-    expect(headersOf(calls[0]).get("X-API-KEY")).toBe("gelato-key");
-    expect(bodyOf(calls[0])).toMatchObject({ orderType: "draft", orderReferenceId: "CM-1-ABC-PRD", currency: "EUR", items: [{ productUid: "wall_hanging_poster_x", quantity: 2, files: [{ type: "default" }] }], shippingAddress: { firstName: "Ana", lastName: "García López", country: "ES", postCode: "28001" } });
-    expect(bodyOf(calls[1]).orderType).toBe("order");
+    expect(bodyOf(calls[0])).toMatchObject({ orderType: "order", orderReferenceId: "CM-1-ABC-PRD", currency: "EUR", items: [{ productUid: "wall_hanging_poster_x", quantity: 2, files: [{ type: "default" }] }], shippingAddress: { firstName: "Ana", lastName: "García López", country: "ES", postCode: "28001" } });
   });
 
   it("finds an order only by its exact reference", async () => {
@@ -104,17 +148,26 @@ describe("Gelato", () => {
 });
 
 describe("Printful", () => {
-  it("creates an unconfirmed order in draft mode with the store header", async () => {
-    const { impl, calls } = fakeFetch([{ status: 200, body: { result: { id: 77, external_id: "CM-1-ABC-PRD", status: "draft" } } }]);
+  it("outside production only validates the order with a cost estimate (a dry run: nothing is created)", async () => {
+    const { impl, calls } = fakeFetch([{ status: 200, body: { result: { costs: { currency: "EUR", total: 14.91 } } } }]);
     const state = await printfulAdapter(impl).submit(input("draft", "11051"));
-    expect(calls[0].url).toBe("https://api.printful.com/orders?confirm=false");
+    expect(calls).toHaveLength(1);
+    expect(calls[0].url).toBe("https://api.printful.com/orders/estimate-costs");
     expect(headersOf(calls[0]).get("Authorization")).toBe("Bearer pf-token");
     expect(headersOf(calls[0]).get("X-PF-Store-Id")).toBe("18975889");
     expect(bodyOf(calls[0])).toMatchObject({ external_id: "CM-1-ABC-PRD", shipping: "STANDARD", items: [{ variant_id: 11051, quantity: 2, files: [{ type: "default" }] }], recipient: { country_code: "ES", zip: "28001" } });
-    expect(state).toMatchObject({ providerOrderId: "77", status: "SUBMITTED" });
+    expect(state).toMatchObject({ providerOrderId: "dryrun_CM-1-ABC-PRD", status: "SUBMITTED", raw: { dryRun: true, costs: { total: 14.91 } } });
+  });
+
+  it("creates and confirms a real order on the production deployment in live mode", async () => {
+    asProduction();
+    const { impl, calls } = fakeFetch([{ status: 200, body: { result: { id: 77, external_id: "CM-1-ABC-PRD", status: "pending" } } }]);
+    expect(await printfulAdapter(impl).submit(input("live", "11051"))).toMatchObject({ providerOrderId: "77", status: "SUBMITTED" });
+    expect(calls[0].url).toBe("https://api.printful.com/orders?confirm=true");
   });
 
   it("returns the existing order when the external id was already used", async () => {
+    asProduction();
     const { impl, calls } = fakeFetch([{ status: 409, body: { error: { message: "Order with this external_id already exists" } } }, { status: 200, body: { result: { id: 77, status: "pending" } } }]);
     expect(await printfulAdapter(impl).submit(input("live", "11051"))).toMatchObject({ providerOrderId: "77" });
     expect(calls[1].url).toBe("https://api.printful.com/orders/@CM-1-ABC-PRD");
@@ -254,5 +307,96 @@ describe("Printeers (API v1)", () => {
     expect(internationalPhone("0034 600 111 222", "ES")).toBe("+34600111222");
     expect(internationalPhone("+34 600 111 222", "ES")).toBe("+34600111222");
     expect(internationalPhone(null, "ES")).toBe("");
+  });
+});
+
+// ── Live failures of Nov 2026 ──────────────────────────────────────────────────
+
+describe("Gelato refusals", () => {
+  // Shape of GET /v4/orders/{id} for the refused A3 calendar (ids shortened).
+  const refused = {
+    id: "ea9c", orderType: "order", fulfillmentStatus: "failed", financialStatus: "canceled",
+    refusalReason: "Can't process print file item #cmww - PDFToolBox failed: preflight report was not generated. Issue presents on pages: 1.\nCan't process print file item #cmww",
+    items: [{ id: "i1", itemReferenceId: "cmww", fulfillmentStatus: "failed", refusalReason: "Can't process print file item #cmww" }, { id: "i2", itemReferenceId: "cmwp", fulfillmentStatus: "failed", refusalReason: null }],
+  };
+
+  it("shows the admin Gelato's own reason instead of only 'open the dashboard'", () => {
+    expect(gelatoRefusal(refused)).toBe("Can't process print file item #cmww - PDFToolBox failed: preflight report was not generated. Issue presents on pages: 1.");
+    expect(parseGelatoOrder(refused)).toMatchObject({ status: "FAILED", problem: expect.stringContaining("PDFToolBox failed: preflight report was not generated") });
+  });
+
+  it("keeps the reason when Gelato later cancels the failed order", () => {
+    const cancelled = { ...refused, fulfillmentStatus: "canceled", refusalReason: "Can't process print file item #x - Document page dimension matches the product size but does not include bleeds.." };
+    expect(parseGelatoOrder(cancelled)).toMatchObject({ status: "CANCELLED", problem: expect.stringContaining("does not include bleeds") });
+    expect(parseGelatoOrder({ id: "g", fulfillmentStatus: "canceled" }).problem).toBeNull();
+  });
+
+  it("reads the order's financial status so a failed, uncharged order can be recognised", async () => {
+    const { impl } = fakeFetch([{ status: 200, body: refused }]);
+    expect(await gelatoAdapter(impl).fetchStatus("ea9c", "live")).toMatchObject({ status: "FAILED", raw: { financialStatus: "canceled" } });
+  });
+
+  it("sends a calendar as one line with its 14-page PDF as the default file", async () => {
+    asProduction();
+    const { impl, calls } = fakeFetch([{ status: 200, body: { id: "g1", orderType: "order", fulfillmentStatus: "created" } }]);
+    const calendar = { ...input("live", "wall_calendar_unified_pf_a3-11x16-5-inch_pt_250-gsm-100lb-coated-silk_cl_4-4_bt_wire-with-hook-top_ct_none_prt_none_ver"), lines: [{ itemId: "cal", productRef: "wall_calendar_unified_pf_a3-11x16-5-inch_pt_250-gsm-100lb-coated-silk_cl_4-4_bt_wire-with-hook-top_ct_none_prt_none_ver", quantity: 1, name: "Calendario", pageCount: 14, files: [{ area: "default", url: "https://res.cloudinary.com/x/raw/upload/v2/cal.pdf", source: "design" as const }] }] };
+    await gelatoAdapter(impl).submit(calendar);
+    expect(bodyOf(calls[0]).items[0]).toMatchObject({ productUid: expect.stringContaining("wall_calendar"), files: [{ type: "default", url: "https://res.cloudinary.com/x/raw/upload/v2/cal.pdf" }] });
+  });
+});
+
+describe("Printful token and order submission", () => {
+  beforeEach(asProduction);
+  it("surfaces a rejected token (the live failure: HTTP 401 'The access token provided is invalid') as a non-retryable error", async () => {
+    const { impl, calls } = fakeFetch([{ status: 401, body: { code: 401, result: "The access token provided is invalid.", error: { reason: "Unauthorized", message: "The access token provided is invalid." } } }]);
+    await expect(printfulAdapter(impl).submit(input("live", "11050"))).rejects.toMatchObject({ status: 401, retryable: false, message: "PRINTFUL answered HTTP 401: The access token provided is invalid." });
+    // One request, no lookup or second attempt that could create a duplicate.
+    expect(calls).toHaveLength(1);
+    expect(calls[0].url).toBe("https://api.printful.com/orders?confirm=true");
+  });
+
+  it("confirms real orders only in live mode and never sends the token anywhere but the Authorization header", async () => {
+    const { impl, calls } = fakeFetch([{ status: 200, body: { result: { id: 9, status: "pending" } } }]);
+    await printfulAdapter(impl).submit(input("live", "11050"));
+    expect(calls[0].url).toBe("https://api.printful.com/orders?confirm=true");
+    expect(JSON.stringify(bodyOf(calls[0]))).not.toContain("pf-token");
+  });
+
+  it("does not hide a server error behind a lookup (it is retried later with the same external id)", async () => {
+    const { impl, calls } = fakeFetch([{ status: 502, body: "Bad gateway" }]);
+    await expect(printfulAdapter(impl).submit(input("live", "11050"))).rejects.toMatchObject({ status: 502, retryable: true });
+    expect(calls).toHaveLength(1);
+  });
+
+  it("reports a missing variant as Printful's error, not as success", async () => {
+    const { impl } = fakeFetch([{ status: 400, body: { code: 400, result: "Item 0: Invalid variant_id", error: { message: "Item 0: Invalid variant_id" } } }]);
+    await expect(printfulAdapter(impl).submit(input("live", "999999"))).rejects.toMatchObject({ status: 400, retryable: false, message: expect.stringContaining("Invalid variant_id") });
+  });
+
+  it("refuses a create answer without an order id", async () => {
+    const { impl } = fakeFetch([{ status: 200, body: { result: {} } }]);
+    await expect(printfulAdapter(impl).submit(input("live", "11050"))).rejects.toThrow(/did not return an order id/);
+  });
+
+  it("checks the token read-only and explains a rejected one", async () => {
+    const ok = fakeFetch([{ status: 200, body: { result: [{ id: 18975889, name: "Celebra Momentos Store" }] } }]);
+    await expect(checkPrintfulApi(ok.impl)).resolves.toEqual({ state: "connected", detail: "Printful API is authenticated (store “Celebra Momentos Store”)" });
+    expect(ok.calls[0].url).toBe("https://api.printful.com/stores");
+    expect(ok.calls[0].init.method ?? "GET").toBe("GET");
+    const rejected = fakeFetch([{ status: 401, body: { error: { message: "The access token provided is invalid." } } }]);
+    await expect(checkPrintfulApi(rejected.impl)).resolves.toMatchObject({ state: "unavailable", detail: expect.stringContaining("rejected the API token (HTTP 401)") });
+  });
+
+  it("asks for PRINTFUL_STORE_ID when an account-wide token sees several stores, and checks a configured one", async () => {
+    delete process.env.PRINTFUL_STORE_ID;
+    const several = fakeFetch([{ status: 200, body: { result: [{ id: 1, name: "A" }, { id: 2, name: "B" }] } }]);
+    await expect(checkPrintfulApi(several.impl)).resolves.toMatchObject({ state: "unavailable", detail: expect.stringContaining("PRINTFUL_STORE_ID") });
+    process.env.PRINTFUL_STORE_ID = "3";
+    const wrong = fakeFetch([{ status: 200, body: { result: [{ id: 1, name: "A" }] } }]);
+    await expect(checkPrintfulApi(wrong.impl)).resolves.toMatchObject({ state: "unavailable", detail: expect.stringContaining("is not a store") });
+    delete process.env.PRINTFUL_PRIVATE_TOKEN;
+    const none = vi.fn();
+    await expect(checkPrintfulApi(none)).resolves.toMatchObject({ state: "not_configured" });
+    expect(none).not.toHaveBeenCalled();
   });
 });

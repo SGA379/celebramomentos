@@ -21,7 +21,7 @@ export async function GET(request: Request) {
         featured: true,
         basePriceCents: true,
         metadata: true,
-        images: { select: { asset: { select: { url: true } } }, orderBy: { sortOrder: "asc" } },
+        images: { select: { alt: true, asset: { select: { url: true } } }, orderBy: { sortOrder: "asc" } },
         variants: { where: { active: true }, select: { id: true, name: true, priceCents: true, attributes: true }, orderBy: { createdAt: "asc" } },
         options: { select: { id: true, key: true, name: true, required: true, config: true }, orderBy: { key: "asc" } },
       },

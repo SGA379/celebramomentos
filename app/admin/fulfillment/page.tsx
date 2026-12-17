@@ -2,28 +2,42 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { AdminPageHeader, AdminShell } from "@/components/admin";
+import { OptionChips, Thumb } from "@/components/admin-ui";
 import { BrandLoader } from "@/components/loading";
 import { Price, Spinner, StatusBadge, Toast } from "@/components/site";
-import { isPodProvider, podProviderLabel, POD_PROVIDER_LABELS, type PodProvider } from "@/lib/products";
+import { podProviderLabel, POD_PROVIDER_LABELS, type PodProvider } from "@/lib/products";
 import type { CardCustomization } from "@/lib/store";
+import { uploadErrorMessage, uploadFile } from "@/lib/upload-client";
+import { MAX_FILE_BYTES, uploadProblem, type UploadKind } from "@/lib/upload-rules";
 
-type Issue = { code: string; severity: "blocker" | "warning"; message: string };
+type Issue = { code: string; severity: "blocker" | "warning" | "info"; message: string };
 type Reference = { label: string; side?: string; url: string; width?: number; height?: number };
-type Slot = { unit: number; productRef: string | null; area: string; url: string | null; source: "design" | "customer" | "admin" | null; description?: string; width?: number; height?: number; format?: string; fit?: "fill" | "pad" | "aspect" | "original"; original?: string | null; verified?: { width: number; height: number } | null; references?: Reference[] };
-type Item = { id: string; name: string; quantity: number; podProductRef: string | null; podArtwork: Slot[]; podIssues: Issue[]; card: CardCustomization | null; kind: string | null; photos: (string | null)[] };
+type Slot = { unit: number; productRef: string | null; area: string; url: string | null; source: "design" | "customer" | "admin" | null; kind?: "photo" | "pages" | "admin" | "calendar"; description?: string; width?: number; height?: number; format?: string; fit?: "fill" | "pad" | "aspect" | "original"; original?: string | null; verified?: { width: number; height: number } | null; references?: Reference[]; pages?: number };
+type Item = { id: string; name: string; quantity: number; podProductRef: string | null; podArtwork: Slot[]; podIssues: Issue[]; card: CardCustomization | null; kind: string | null; photos: (string | null)[]; preview: string | null; detail: string | null; options: { name: string; value: string }[]; shipping: { state: "pending" | "shipped" | "delivered"; shipmentIds: string[] } | null };
+type TrackingEvent = { at: string | null; description: string; location: string | null };
+type Shipment = { id: string; carrier: string | null; service: string | null; trackingNumber: string | null; trackingUrl: string | null; status: string; shippedAt: string | null; deliveredAt: string | null; estimatedDelivery: { from: string | null; to: string | null } | null; location: string | null; items: { itemId: string | null; sku?: string | null; quantity: number | null }[]; events: TrackingEvent[] };
+type Tracking = { shipments: Shipment[]; estimatedDelivery: { from: string | null; to: string | null } | null; expectedDispatch: string | null; history?: TrackingEvent[] };
 type Fulfillment = {
   id: string; provider: string; status: string; mode: string; reference: string; providerOrderId: string | null; providerStatus: string | null;
   carrier: string | null; trackingNumber: string | null; trackingUrl: string | null; attempts: number; lastError: string | null; nextAttemptAt: string | null;
-  submittedAt: string | null; lastSyncedAt: string | null; createdAt: string;
+  submittedAt: string | null; shippedAt: string | null; deliveredAt: string | null; lastSyncedAt: string | null; createdAt: string;
+  tracking: Tracking; latestEvent: (TrackingEvent & { shipmentId: string }) | null;
   order: { id: string; number: string; email: string; status: string; totalCents: number; createdAt: string; shippingAddress: Record<string, string> };
   items: Item[];
 };
-type Data = { config: { mode: "draft" | "live"; autoSubmit: boolean; webhooks: boolean; cron: boolean; providers: Record<PodProvider, string | null> }; counts: Record<string, number>; unprepared: { id: string; number: string; email: string; createdAt: string; totalCents: number }[]; fulfillments: Fulfillment[] };
+type ApiHealth = { state: "connected" | "not_configured" | "unavailable"; detail: string };
+type Data = { config?: { apiHealth?: Partial<Record<PodProvider, ApiHealth>> }; counts: Record<string, number>; unprepared: { id: string; number: string; email: string; createdAt: string; totalCents: number }[]; fulfillments: Fulfillment[] };
 
 const STATUS_LABEL: Record<string, string> = { NEEDS_ATTENTION: "Needs attention", READY: "Ready", SUBMITTING: "Sending", SUBMITTED: "Sent", IN_PRODUCTION: "In production", SHIPPED: "Shipped", DELIVERED: "Delivered", CANCELLED: "Cancelled", FAILED: "Failed" };
 const STATUS_TONE: Record<string, "green" | "amber" | "rose" | "slate"> = { NEEDS_ATTENTION: "amber", READY: "slate", SUBMITTING: "slate", SUBMITTED: "green", IN_PRODUCTION: "green", SHIPPED: "green", DELIVERED: "green", CANCELLED: "rose", FAILED: "rose" };
 const PROVIDERS = Object.keys(POD_PROVIDER_LABELS) as PodProvider[];
 const date = (value: string | null) => (value ? new Date(value).toLocaleString("en-GB", { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" }) : "—");
+const day = (value: string | null) => (value ? new Date(value).toLocaleDateString("en-GB", { day: "2-digit", month: "short", year: "numeric" }) : null);
+const dateRange = (range: { from: string | null; to: string | null } | null) => (range ? [day(range.from), day(range.to)].filter(Boolean).filter((value, index, list) => list.indexOf(value) === index).join(" – ") || null : null);
+const SHIPMENT_LABEL: Record<string, string> = { pending: "Being prepared", shipped: "Shipped", in_transit: "In transit", delivered: "Delivered", returned: "Returned", cancelled: "Cancelled", unknown: "Unknown" };
+const SHIPMENT_TONE: Record<string, "green" | "amber" | "rose" | "slate"> = { pending: "slate", shipped: "green", in_transit: "green", delivered: "green", returned: "rose", cancelled: "rose", unknown: "slate" };
+// Delivery column: delivered date, else the shop's estimate.
+const deliveryText = (item: Fulfillment) => (item.deliveredAt ? `Delivered ${day(item.deliveredAt)}` : dateRange(item.tracking.estimatedDelivery) ? `Est. ${dateRange(item.tracking.estimatedDelivery)}` : "—");
 
 export default function AdminFulfillmentPage() {
   const [data, setData] = useState<Data | null>(null);
@@ -48,6 +62,8 @@ export default function AdminFulfillmentPage() {
     }
   }, [provider, status, query]);
   useEffect(() => { void load(); }, [load]);
+  // Opened from an order (/admin/fulfillment?q=CM-…): show that order's print orders.
+  useEffect(() => { const given = new URLSearchParams(window.location.search).get("q"); if (given) setQuery(given.slice(0, 120)); }, []);
 
   const act = async (label: string, payload: Record<string, unknown>, success: string) => {
     setBusy(label);
@@ -67,14 +83,12 @@ export default function AdminFulfillmentPage() {
   };
 
   const selected = data?.fulfillments.find((item) => item.id === selectedId) || null;
-  const config = data?.config;
 
   return <AdminShell><AdminPageHeader eyebrow="FULFILMENT" title="Print orders" body="Paid orders split by print shop (Prodigi, Gelato, Printful, Printeers): what was sent, its status and tracking, and anything that needs you." />
-    {config && <section className={`mt-6 rounded-2xl border p-4 text-sm ${config.mode === "live" ? "border-[#bfe6cf] bg-[#f3fbf6]" : "border-[#f0dfaa] bg-[#fffbec]"}`}>
-      <p className="font-black">{config.mode === "live" ? "Live mode — print orders are real and charged by the print shops." : "Draft mode — nothing is produced or charged: Gelato and Printful orders are drafts, Prodigi uses its sandbox, Printeers uses its test environment."}</p>
-      <p className="mt-1 text-xs font-bold text-[#737b90]">Automatic sending after payment: {config.autoSubmit ? "on" : "off"} · Webhooks: {config.webhooks ? "set up" : "POD_WEBHOOK_SECRET missing"} · Daily sync job: {config.cron ? "set up" : "CRON_SECRET missing"}</p>
-      <div className="mt-3 flex flex-wrap gap-2">{PROVIDERS.map((name) => <span key={name} title={config.providers[name] || "Ready"} className={`rounded-full px-3 py-1 text-[11px] font-black ${config.providers[name] ? "bg-[#fff0e8] text-[#c94758]" : "bg-[#e8f5ed] text-[#24714b]"}`}>{POD_PROVIDER_LABELS[name]}: {config.providers[name] ? "not available" : "ready"}</span>)}</div>
-      {PROVIDERS.filter((name) => config.providers[name]).map((name) => <p key={name} className="mt-1 text-[11px] text-[#737b90]"><b>{POD_PROVIDER_LABELS[name]}</b>: {config.providers[name]}</p>)}
+
+    {/* Print shops whose API rejects our credentials: their orders fail until the setting is fixed. */}
+    {data?.config?.apiHealth && Object.entries(data.config.apiHealth).some(([, health]) => health && health.state !== "connected") && <section role="alert" className="mt-4 rounded-2xl border border-[#f3c6c2] bg-[#fff0e8] p-4 text-xs font-bold text-[#c94758]">
+      {Object.entries(data.config.apiHealth).filter(([, health]) => health && health.state !== "connected").map(([name, health]) => <p key={name}>{POD_PROVIDER_LABELS[name as PodProvider]}: {health!.detail}</p>)}
     </section>}
 
     {data && data.unprepared.length > 0 && <section className="mt-4 rounded-2xl border border-[#e4e7ee] bg-white p-4">
@@ -93,27 +107,33 @@ export default function AdminFulfillmentPage() {
       {loadError ? <div role="alert" className="flex items-center justify-between p-6 text-sm font-bold text-[#c94758]"><span>{loadError}</span><button type="button" onClick={() => void load()} className="rounded-full border border-[#dfd3cc] px-4 py-2 text-xs font-black text-[#182443]">Retry</button></div>
         : !data ? <BrandLoader label="Loading print orders…" />
         : !data.fulfillments.length ? <p className="p-10 text-center text-sm font-black text-[#737b90]">No print orders{provider || status || query ? " match these filters" : " yet — they appear here after a payment is verified"}.</p>
-        : <div className="overflow-x-auto"><table className="w-full min-w-[860px] text-left"><thead><tr className="border-b border-[#e4e7ee] bg-[#fafbfc] text-[10px] uppercase tracking-[.14em] text-[#9297a4]"><th className="px-5 py-3">Order</th><th className="px-5 py-3">Print shop</th><th className="px-5 py-3">Status</th><th className="px-5 py-3">Shop order</th><th className="px-5 py-3">Tracking</th><th className="px-5 py-3">Last problem</th></tr></thead>
+        : <div className="overflow-x-auto"><table className="w-full min-w-[1040px] text-left"><thead><tr className="border-b border-[#e4e7ee] bg-[#fafbfc] text-[10px] uppercase tracking-[.14em] text-[#9297a4]"><th className="px-5 py-3">Order</th><th className="px-5 py-3">Print shop</th><th className="px-5 py-3">Status</th><th className="px-5 py-3">Shop order</th><th className="px-5 py-3">Tracking</th><th className="px-5 py-3">Delivery</th><th className="px-5 py-3">Last problem</th></tr></thead>
           <tbody>{data.fulfillments.map((item) => <tr key={item.id} onClick={() => setSelectedId(item.id)} className="cursor-pointer border-b border-[#eef0f4] text-sm hover:bg-[#fafbfc]">
             <td className="px-5 py-4"><span className="block font-black">{item.order.number}</span><span className="block text-[11px] text-[#9297a4]">{item.order.email} · {date(item.order.createdAt)}</span></td>
             <td className="whitespace-nowrap px-5 py-4 font-bold">{podProviderLabel(item.provider)}{item.mode === "draft" && <span className="ml-2 rounded bg-[#fff6e0] px-1.5 py-0.5 text-[10px] font-black text-[#8a5a00]">DRAFT</span>}</td>
             <td className="whitespace-nowrap px-5 py-4"><StatusBadge tone={STATUS_TONE[item.status]}>{STATUS_LABEL[item.status]}</StatusBadge></td>
             <td className="px-5 py-4 text-xs"><span className="block font-bold">{item.providerOrderId || "—"}</span><span className="text-[#9297a4]">{item.providerStatus || ""}</span></td>
-            <td className="px-5 py-4 text-xs">{item.trackingUrl ? <a href={item.trackingUrl} target="_blank" rel="noreferrer" onClick={(event) => event.stopPropagation()} className="font-black text-[#ee5264] underline">{item.trackingNumber || "Track"}</a> : item.trackingNumber || "—"}</td>
+            <td className="px-5 py-4 text-xs">{item.trackingUrl ? <a href={item.trackingUrl} target="_blank" rel="noreferrer" onClick={(event) => event.stopPropagation()} className="font-black text-[#ee5264] underline">{item.trackingNumber || "Track"}</a> : item.trackingNumber || "—"}
+              {item.carrier && <span className="block text-[#9297a4]">{item.carrier}</span>}
+              {item.tracking.shipments.length > 1 && <span className="block font-bold text-[#59627b]">{item.tracking.shipments.length} shipments</span>}
+              {item.latestEvent && <span className="block max-w-[220px] truncate text-[#59627b]" title={item.latestEvent.description}>{day(item.latestEvent.at) ? `${day(item.latestEvent.at)}: ` : ""}{item.latestEvent.description}</span>}</td>
+            <td className="whitespace-nowrap px-5 py-4 text-xs">{deliveryText(item)}<span className="block text-[#9297a4]">Synced {date(item.lastSyncedAt)}</span></td>
             <td className="max-w-[260px] truncate px-5 py-4 text-xs text-[#c94758]" title={item.lastError || ""}>{item.lastError || ""}</td>
           </tr>)}</tbody></table></div>}
     </section>
-    {selected && <Detail item={selected} mode={config?.mode || "draft"} busy={busy} onClose={() => setSelectedId(null)} act={act} onToast={setToast} />}
+    {selected && <Detail item={selected} mode={selected.mode === "live" ? "live" : "draft"} busy={busy} onClose={() => setSelectedId(null)} act={act} onToast={setToast} />}
     {toast && <Toast message={toast} onClose={() => setToast("")} />}
   </AdminShell>;
 }
 
 function Detail({ item, mode, busy, onClose, act, onToast }: { item: Fulfillment; mode: "draft" | "live"; busy: string; onClose: () => void; act: (label: string, payload: Record<string, unknown>, success: string) => Promise<void>; onToast: (message: string) => void }) {
   const issues = item.items.flatMap((line) => line.podIssues);
-  const onlyWarnings = issues.length > 0 && issues.every((issue) => issue.severity === "warning");
-  const canSend = item.status === "READY" || item.status === "FAILED" || (item.status === "NEEDS_ATTENTION" && onlyWarnings);
+  const onlyWarnings = issues.some((issue) => issue.severity === "warning") && issues.every((issue) => issue.severity !== "blocker");
+  // A print order the shop already has (and failed or cancelled) is not sent again under the same reference:
+  // it is resent as a new order after the cause is fixed.
+  const canSend = !item.providerOrderId && (item.status === "READY" || item.status === "FAILED" || (item.status === "NEEDS_ATTENTION" && onlyWarnings));
+  const canResend = Boolean(item.providerOrderId) && ["FAILED", "CANCELLED"].includes(item.status) && !item.shippedAt;
   const address = item.order.shippingAddress || {};
-  const [tracking, setTracking] = useState({ status: "SHIPPED", carrier: item.carrier || "", trackingNumber: item.trackingNumber || "", trackingUrl: item.trackingUrl || "" });
   const button = (label: string, text: string, payload: Record<string, unknown>, success: string, tone = "bg-[#182443] text-white", confirm?: string) => <button type="button" disabled={Boolean(busy)} onClick={() => { if (confirm && !window.confirm(confirm)) return; void act(label, payload, success); }} className={`inline-flex items-center gap-2 rounded-full px-4 py-2.5 text-xs font-black disabled:opacity-50 ${tone}`}>{busy === label && <Spinner size={13} />}{text}</button>;
 
   return <div className="fixed inset-0 z-50"><button className="absolute inset-0 bg-[#182443]/25" onClick={onClose} aria-label="Close" />
@@ -126,6 +146,9 @@ function Detail({ item, mode, busy, onClose, act, onToast }: { item: Fulfillment
         <dt className="font-black text-[#9297a4]">Reference</dt><dd className="break-all">{item.reference}</dd>
         <dt className="font-black text-[#9297a4]">Shop order id</dt><dd className="break-all">{item.providerOrderId || "—"} {item.providerStatus && <span className="text-[#9297a4]">({item.providerStatus})</span>}</dd>
         <dt className="font-black text-[#9297a4]">Tracking</dt><dd>{item.trackingUrl ? <a href={item.trackingUrl} target="_blank" rel="noreferrer" className="font-black text-[#ee5264] underline">{item.trackingNumber || item.trackingUrl}</a> : item.trackingNumber || "—"}{item.carrier && ` · ${item.carrier}`}</dd>
+        <dt className="font-black text-[#9297a4]">Shipped</dt><dd>{day(item.shippedAt) || "—"}</dd>
+        <dt className="font-black text-[#9297a4]">Delivery</dt><dd>{item.deliveredAt ? `Delivered ${day(item.deliveredAt)}` : dateRange(item.tracking.estimatedDelivery) ? `Estimated ${dateRange(item.tracking.estimatedDelivery)}` : "No estimate from the print shop"}{item.tracking.expectedDispatch && !item.shippedAt ? ` · dispatch expected ${day(item.tracking.expectedDispatch)}` : ""}</dd>
+        {item.latestEvent && <><dt className="font-black text-[#9297a4]">Latest event</dt><dd>{date(item.latestEvent.at)} · {item.latestEvent.description}{item.latestEvent.location ? ` (${item.latestEvent.location})` : ""}</dd></>}
         <dt className="font-black text-[#9297a4]">Ship to</dt><dd>{[address.recipient || address.name, address.address, `${address.postalCode || ""} ${address.city || ""}`.trim(), address.country].filter(Boolean).join(", ")}</dd>
         <dt className="font-black text-[#9297a4]">Attempts</dt><dd>{item.attempts}{item.nextAttemptAt && ` · next try ${date(item.nextAttemptAt)}`}</dd>
         <dt className="font-black text-[#9297a4]">Sent / synced</dt><dd>{date(item.submittedAt)} / {date(item.lastSyncedAt)}</dd>
@@ -134,53 +157,66 @@ function Detail({ item, mode, busy, onClose, act, onToast }: { item: Fulfillment
 
       <div className="mt-5 flex flex-wrap gap-2">
         {canSend && button("send", item.status === "FAILED" ? "Retry now" : onlyWarnings && item.status === "NEEDS_ATTENTION" ? "Send anyway" : "Send to print shop", { action: "submit", id: item.id, allowWarnings: onlyWarnings }, "Sent to the print shop", "bg-[#ee5264] text-white", mode === "live" ? "This creates a real, paid order at the print shop. Continue?" : undefined)}
-        {["NEEDS_ATTENTION", "READY", "FAILED"].includes(item.status) && button("recheck", "Check again", { action: "recheck", id: item.id }, "Checked again", "border border-[#dfd3cc] text-[#182443]")}
-        {item.providerOrderId && isPodProvider(item.provider) && button("sync", "Refresh status", { action: "sync", id: item.id }, "Status refreshed", "border border-[#dfd3cc] text-[#182443]")}
-        {["NEEDS_ATTENTION", "READY", "FAILED"].includes(item.status) && button("cancel", "Cancel print order", { action: "mark", id: item.id, status: "CANCELLED" }, "Print order cancelled", "border border-[#f3c6c2] text-[#c94758]", "Cancel this print order? It will not be sent to the print shop. The customer's order and payment are not changed.")}
-        {item.mode === "draft" && item.status === "SUBMITTED" && (item.provider === "GELATO" || item.provider === "PRINTFUL") && button("confirm", "Confirm for production", { action: "confirm", id: item.id }, "Draft confirmed for production", "bg-[#24714b] text-white", "Confirm this draft? The print shop will produce and charge it.")}
+        {canResend && button("resend", "Resend as new order", { action: "resend", id: item.id }, "Resent to the print shop as a new order", "bg-[#ee5264] text-white", `${podProviderLabel(item.provider)} did not produce order ${item.providerOrderId}. Make the print files again and send a NEW ${mode === "live" ? "real, paid " : "test "}order to ${podProviderLabel(item.provider)}? The previous order is checked first and must be cancelled there. The customer is not charged again.`)}
+        {["NEEDS_ATTENTION", "READY", "FAILED"].includes(item.status) && !item.providerOrderId && button("recheck", "Check again", { action: "recheck", id: item.id }, "Checked again", "border border-[#dfd3cc] text-[#182443]")}
+        {item.providerOrderId && !["CANCELLED"].includes(item.status) && button("sync", "Refresh status & tracking", { action: "sync", id: item.id }, "Status and tracking refreshed from the print shop", "border border-[#dfd3cc] text-[#182443]")}
+        {["NEEDS_ATTENTION", "READY", "FAILED", "SUBMITTED", "IN_PRODUCTION"].includes(item.status) && button("cancel", "Cancel print order", { action: "cancel", id: item.id }, "Print order cancelled", "border border-[#f3c6c2] text-[#c94758]", item.providerOrderId ? `Cancel this order at ${podProviderLabel(item.provider)}? It only works before production starts. The customer's payment is not refunded automatically.` : "Cancel this print order? It will never be sent to the print shop.")}
       </div>
+
+      <Shipments tracking={item.tracking} items={item.items} />
 
       <h3 className="mt-7 text-sm font-black">Items</h3>
       {item.items.map((line) => <div key={line.id} className="mt-3 rounded-2xl border border-[#e4e7ee] p-4">
         <p className="text-sm font-black">{line.quantity} × {line.name}</p>
-        <p className="mt-0.5 break-all text-[11px] text-[#9297a4]">Shop product: {line.podProductRef || "not mapped"}</p>
-        {line.podIssues.map((issue, index) => <p key={index} className={`mt-2 rounded-lg px-2.5 py-1.5 text-[11px] font-bold ${issue.severity === "blocker" ? "bg-[#fff0e8] text-[#c94758]" : "bg-[#fff6e0] text-[#8a5a00]"}`}>{issue.severity === "blocker" ? "Blocks sending: " : "Check: "}{issue.message}</p>)}
+        <p className="mt-0.5 break-all text-[11px] text-[#9297a4]">Shop product: {line.podProductRef || "not mapped"}{line.shipping && item.tracking.shipments.length > 0 && <> · <span className="font-black text-[#182443]">{line.shipping.state === "delivered" ? "Delivered" : line.shipping.state === "shipped" ? "Shipped" : "Not shipped yet"}</span></>}</p>
+        <CustomerDesign item={line} />
+        {line.podIssues.map((issue, index) => <p key={index} className={`mt-2 rounded-lg px-2.5 py-1.5 text-[11px] font-bold ${issue.severity === "blocker" ? "bg-[#fff0e8] text-[#c94758]" : issue.severity === "warning" ? "bg-[#fff6e0] text-[#8a5a00]" : "bg-[#f3f4f6] text-[#59627b]"}`}>{issue.severity === "blocker" ? "Blocks sending: " : issue.severity === "warning" ? "Held — check: " : "Note (sent automatically): "}{issue.message}</p>)}
         {line.podArtwork.length > 0 && !line.podArtwork.some((slot) => slot.original || slot.references?.length) && <CustomerPhotos item={line} />}
-        {line.podArtwork.map((slot, index) => <ArtworkSlot key={index} slot={slot} item={line} editable={["NEEDS_ATTENTION", "READY", "FAILED"].includes(item.status)} busy={busy} act={act} onToast={onToast} />)}
+        {line.podArtwork.filter((slot) => slot.kind !== "calendar").map((slot, index) => <ArtworkSlot key={index} slot={slot} item={line} editable={["NEEDS_ATTENTION", "READY", "FAILED"].includes(item.status)} busy={busy} act={act} onToast={onToast} />)}
       </div>)}
 
-      {(item.status === "SUBMITTED" || item.status === "IN_PRODUCTION" || item.status === "SHIPPED") && item.providerOrderId && <div className="mt-6 rounded-2xl border border-[#e4e7ee] p-4">
-        <p className="text-sm font-black">Update by hand</p>
-        <p className="mt-1 text-[11px] text-[#9297a4]">Use only if the print shop status cannot be refreshed.</p>
-        <div className="mt-3 grid gap-2 sm:grid-cols-2">
-          <select value={tracking.status} onChange={(event) => setTracking({ ...tracking, status: event.target.value })} className="field !mt-0" aria-label="Status">{["SUBMITTED", "IN_PRODUCTION", "SHIPPED", "DELIVERED", "CANCELLED"].map((value) => <option key={value} value={value}>{STATUS_LABEL[value]}</option>)}</select>
-          <input value={tracking.carrier} onChange={(event) => setTracking({ ...tracking, carrier: event.target.value })} placeholder="Carrier" className="field !mt-0" aria-label="Carrier" />
-          <input value={tracking.trackingNumber} onChange={(event) => setTracking({ ...tracking, trackingNumber: event.target.value })} placeholder="Tracking number" className="field !mt-0" aria-label="Tracking number" />
-          <input value={tracking.trackingUrl} onChange={(event) => setTracking({ ...tracking, trackingUrl: event.target.value })} placeholder="https://… tracking link" className="field !mt-0" aria-label="Tracking link" />
-        </div>
-        <div className="mt-3">{button("mark", "Save status", { action: "mark", id: item.id, status: tracking.status, carrier: tracking.carrier || null, trackingNumber: tracking.trackingNumber || null, trackingUrl: tracking.trackingUrl || null }, "Status saved", "bg-[#182443] text-white")}</div>
-      </div>}
+      <p className="mt-6 rounded-xl bg-[#fafbfc] p-3 text-[11px] text-[#737b90]">The status and tracking come from the print shop automatically (its notifications, a scheduled check, and a refresh whenever this page is opened). They cannot be changed by hand.</p>
     </section></div>;
 }
 
-// Small preview of a Cloudinary image (print files can be very large); other links as they are.
-function previewUrl(url: string) {
-  return url.replace(/^(https:\/\/res\.cloudinary\.com\/[^/]+\/image\/upload\/)/, "$1c_limit,w_480,h_480,f_auto,q_auto/");
+// Every shipment the print shop reported (partial shipments, several parcels), with its items and events,
+// and the status changes our syncs saw.
+function Shipments({ tracking, items }: { tracking: Tracking; items: Item[] }) {
+  const name = (id: string | null, sku?: string | null) => items.find((line) => line.id === id)?.name || (sku ? `SKU ${sku}` : "Item");
+  const history = tracking.history || [];
+  return <>
+    <h3 className="mt-7 text-sm font-black">Shipments{tracking.shipments.length > 0 && ` (${tracking.shipments.length})`}</h3>
+    {!tracking.shipments.length && <p className="mt-2 text-xs text-[#737b90]">No shipment yet{tracking.expectedDispatch ? ` · the print shop expects to dispatch it on ${day(tracking.expectedDispatch)}` : ""}.</p>}
+    {tracking.shipments.map((shipment) => <div key={shipment.id} className="mt-3 rounded-2xl border border-[#e4e7ee] p-4 text-xs">
+      <div className="flex flex-wrap items-center gap-2"><StatusBadge tone={SHIPMENT_TONE[shipment.status] || "slate"}>{SHIPMENT_LABEL[shipment.status] || shipment.status}</StatusBadge><span className="font-black">{[shipment.carrier, shipment.service].filter(Boolean).join(" · ") || "Carrier not given"}</span></div>
+      <dl className="mt-3 grid grid-cols-[110px_1fr] gap-x-3 gap-y-1">
+        <dt className="font-black text-[#9297a4]">Tracking</dt><dd className="break-all">{shipment.trackingUrl ? <a href={shipment.trackingUrl} target="_blank" rel="noreferrer" className="font-black text-[#ee5264] underline">{shipment.trackingNumber || "Open tracking"}</a> : shipment.trackingNumber || "No tracking number"}</dd>
+        <dt className="font-black text-[#9297a4]">Shipped</dt><dd>{date(shipment.shippedAt)}</dd>
+        {(shipment.deliveredAt || shipment.estimatedDelivery) && <><dt className="font-black text-[#9297a4]">{shipment.deliveredAt ? "Delivered" : "Estimated"}</dt><dd>{shipment.deliveredAt ? date(shipment.deliveredAt) : dateRange(shipment.estimatedDelivery)}</dd></>}
+        {shipment.location && <><dt className="font-black text-[#9297a4]">Location</dt><dd>{shipment.location}</dd></>}
+        {shipment.items.length > 0 && <><dt className="font-black text-[#9297a4]">Contains</dt><dd>{shipment.items.map((line) => `${line.quantity ? `${line.quantity} × ` : ""}${name(line.itemId, line.sku)}`).join(", ")}</dd></>}
+      </dl>
+      {shipment.events.length > 0 && <ol className="mt-3 space-y-1.5 border-l-2 border-[#eef0f4] pl-3">{[...shipment.events].reverse().map((event, index) => <li key={index}><span className="font-black">{date(event.at)}</span> · {event.description}{event.location ? <span className="text-[#9297a4]"> ({event.location})</span> : null}</li>)}</ol>}
+    </div>)}
+    {history.length > 0 && <details className="mt-3 text-xs"><summary className="cursor-pointer font-black text-[#59627b]">Status history ({history.length})</summary><ol className="mt-2 space-y-1 border-l-2 border-[#eef0f4] pl-3">{[...history].reverse().map((event, index) => <li key={index}><span className="font-black">{date(event.at)}</span> · {event.description}</li>)}</ol><p className="mt-1 text-[11px] text-[#9297a4]">When this site saw each status (from notifications and status checks).</p></details>}
+  </>;
 }
 
-function Thumb({ url, label, detail }: { url: string; label: string; detail?: string }) {
-  const pdf = /\.pdf($|\?)/i.test(url);
-  return <a href={url} target="_blank" rel="noreferrer" className="group block min-w-0" title="Open the full file">
-    <span className="flex h-36 items-center justify-center overflow-hidden rounded-lg border border-[#e4e7ee] bg-[repeating-conic-gradient(#f3f4f6_0_25%,#fff_0_50%)] bg-[length:16px_16px]">
-      {/* eslint-disable-next-line @next/next/no-img-element */}
-      {pdf ? <span className="text-xs font-black text-[#59627b]">PDF</span> : <img src={previewUrl(url)} alt={label} className="max-h-full max-w-full object-contain" />}
-    </span>
-    <span className="mt-1 block font-black text-[#182443] group-hover:text-[#ee5264]">{label}</span>
-    {detail && <span className="block text-[#9297a4]">{detail}</span>}
-  </a>;
+// The customer's design as the product studio showed it (mug, case, magnets…) and the choices made, saved
+// with the order. Reference only: the print shop gets the print files below.
+function CustomerDesign({ item }: { item: Item }) {
+  if (!item.preview && !item.options.length && !item.detail) return null;
+  return <div className="mt-3 grid gap-3 rounded-xl bg-[#fafbfc] p-3 text-[11px] sm:grid-cols-[160px_1fr]">
+    {item.preview ? <Thumb url={item.preview} label="Customer's design" detail="as shown in the studio — reference only" /> : <span className="flex h-36 items-center justify-center rounded-lg border border-dashed border-[#e4e7ee] text-center font-bold text-[#9297a4]">No design preview saved</span>}
+    <div className="min-w-0">
+      <p className="font-black">What the customer chose</p>
+      {item.detail && <p className="mt-1 text-[#59627b]">{item.detail}</p>}
+      <div className="mt-2"><OptionChips options={item.options} /></div>
+    </div>
+  </div>;
 }
 
-const SOURCE_LABEL: Record<string, string> = { design: "rendered from the customer's design", admin: "attached by admin", customer: "link to the customer's photo — not checked" };
+const SOURCE_LABEL: Record<string, string> = { design: "made from the customer's design", admin: "attached by admin", customer: "link to the customer's photo — not checked" };
 
 function requiredSize(slot: Slot) {
   if (slot.fit === "original") return "the customer's photo as uploaded";
@@ -196,18 +232,14 @@ function ArtworkSlot({ slot, item, editable, busy, act, onToast }: { slot: Slot;
   const [rendering, setRendering] = useState(false);
   const label = `attach-${item.id}-${slot.unit}-${slot.area}`;
   const attach = (value: string) => act(label, { action: "attach", itemId: item.id, unit: slot.unit, area: slot.area, url: value }, "Print file attached");
-  const uploadFile = async (file: Blob, name: string, kind: string) => {
-    const form = new FormData(); form.append("file", file, name); form.append("kind", kind);
-    const response = await fetch("/api/uploads", { method: "POST", body: form });
-    const body = await response.json();
-    if (!response.ok || !body.asset?.url) throw new Error(body.error || "Upload failed");
-    return body.asset.url as string;
-  };
+  // Print files go straight to Cloudinary unchanged (no re-encoding), retried if the connection drops.
+  const uploadBlob = async (file: Blob, name: string, kind: UploadKind) => (await uploadFile(file, { kind, fileName: name })).url;
   const upload = async (file: File) => {
-    if (file.size > 10 * 1024 * 1024) { onToast("Unable to upload: files above 10 MB need a link instead"); return; }
+    const problem = uploadProblem(file, "PRINT_FILE");
+    if (problem) { onToast(`Unable to upload: ${problem}${file.size > MAX_FILE_BYTES ? " Bigger files need a link instead." : ""}`); return; }
     setUploading(true);
-    try { await attach(await uploadFile(file, file.name, "PRINT_FILE")); }
-    catch (reason) { onToast(`Unable to upload: ${reason instanceof Error ? reason.message : "try again"}`); }
+    try { await attach(await uploadBlob(file, file.name, "PRINT_FILE")); }
+    catch (reason) { onToast(`Unable to upload: ${uploadErrorMessage(reason, "try again")}`); }
     finally { setUploading(false); }
   };
   // Renders the card pages again from the design saved with the order (same renderer as checkout).
@@ -217,13 +249,16 @@ function ArtworkSlot({ slot, item, editable, busy, act, onToast }: { slot: Slot;
     try {
       const { renderCardDesign } = await import("@/components/card-design-export");
       const panels = await renderCardDesign(item.card, "es");
-      const pages = await Promise.all(panels.map(async (panel) => ({ side: panel.side, url: await uploadFile(panel.blob, `design-${panel.side}.jpg`, "CUSTOMER_UPLOAD") })));
+      const pages = await Promise.all(panels.map(async (panel) => ({ side: panel.side, url: await uploadBlob(panel.blob, `design-${panel.side}.jpg`, "CUSTOMER_UPLOAD") })));
       await act(`design-${item.id}`, { action: "design", itemId: item.id, pages }, "Card pages rendered from the saved design");
     } catch (reason) {
       onToast(`Unable to render: ${reason instanceof Error ? reason.message : "try again"}`);
     } finally { setRendering(false); }
   };
   const size = requiredSize(slot);
+  // Card and photo print files are made automatically from the customer's design; only products
+  // with no automatic file take a file from the admin. Older slots have no kind.
+  const manual = slot.kind ? slot.kind === "admin" : !slot.fit && !slot.references?.length;
   const checked = slot.verified ? `${slot.verified.width} × ${slot.verified.height} px${slot.width && slot.fit !== "aspect" && slot.verified.width === slot.width && slot.verified.height === slot.height ? " ✓" : ""}` : slot.url ? "size not checked" : undefined;
   return <div className="mt-3 rounded-xl bg-[#fafbfc] p-3 text-[11px]">
     <p className="font-black">Print file{slot.unit ? ` ${slot.unit + 1}` : ""} · {slot.area}</p>
@@ -237,9 +272,10 @@ function ArtworkSlot({ slot, item, editable, busy, act, onToast }: { slot: Slot;
       <p className="font-black">Customer&apos;s final card design {slot.references?.length ? `(${slot.references.length} pages)` : ""}</p>
       {slot.references?.length ? <div className="mt-2 grid grid-cols-4 gap-2">{slot.references.map((page) => <Thumb key={page.url} url={page.url} label={page.label} detail={page.width ? `${page.width} × ${page.height}` : undefined} />)}</div>
         : <p className="mt-1 text-[#8a5a00]">Not saved at checkout.</p>}
-      {editable && item.card && <button type="button" disabled={rendering || Boolean(busy)} onClick={() => void renderPages()} className="mt-2 rounded-full border border-[#dfd3cc] px-3 py-1.5 font-black disabled:opacity-50">{rendering ? "Rendering…" : slot.references?.length ? "Render again from saved design" : "Render from saved design"}</button>}
+      {/* Only needed when the customer's browser could not save the pages at checkout; the print file is then made and sent automatically. */}
+      {editable && item.card && !slot.references?.length && <button type="button" disabled={rendering || Boolean(busy)} onClick={() => void renderPages()} className="mt-2 rounded-full border border-[#dfd3cc] px-3 py-1.5 font-black disabled:opacity-50">{rendering ? "Creating…" : "Create card pages from saved design"}</button>}
     </div>}
-    {editable && <div className="mt-3 flex flex-wrap items-center gap-2">
+    {editable && manual && <div className="mt-3 flex flex-wrap items-center gap-2">
       <button type="button" disabled={uploading || Boolean(busy)} onClick={() => fileRef.current?.click()} className="rounded-full bg-[#182443] px-3 py-1.5 font-black text-white disabled:opacity-50">{uploading || busy === label ? "Saving…" : slot.url ? "Replace file" : "Upload file"}</button>
       <input ref={fileRef} type="file" accept="image/jpeg,image/png,application/pdf" className="hidden" onChange={(event) => { const file = event.target.files?.[0]; event.target.value = ""; if (file) void upload(file); }} />
       <input value={url} onChange={(event) => setUrl(event.target.value)} placeholder="or paste an https:// link" className="min-w-[180px] flex-1 rounded-full border border-[#e4e7ee] px-3 py-1.5" aria-label="Print file link" />
@@ -256,10 +292,14 @@ const MONTHS = ["January", "February", "March", "April", "May", "June", "July", 
 function CustomerPhotos({ item }: { item: Item }) {
   const photos = item.photos.map((url, index) => ({ url, index })).filter((photo): photo is { url: string; index: number } => Boolean(photo.url));
   const calendar = item.kind === "CALENDAR";
+  // Calendars: photos[12] is the separate front cover (shown first); without it the cover uses January.
+  const months = photos.filter((photo) => photo.index < 12).length;
+  const cover = photos.some((photo) => photo.index === 12);
+  const shown = calendar ? [...photos].sort((a, b) => (a.index === 12 ? -1 : b.index === 12 ? 1 : a.index - b.index)) : photos;
   return <div className="mt-3 rounded-xl bg-[#fafbfc] p-3 text-[11px]">
-    <p className="font-black">Customer&apos;s uploaded photos {calendar ? `(${photos.length} of 12 months)` : `(${photos.length})`}</p>
-    {photos.length ? <div className="mt-2 grid grid-cols-3 gap-2">{photos.map((photo) => <Thumb key={photo.index} url={photo.url} label={calendar ? MONTHS[photo.index] || `Month ${photo.index + 1}` : `Photo ${photo.index + 1}`} detail="reference only — not sent" />)}</div>
+    <p className="font-black">Customer&apos;s uploaded photos {calendar ? `(${months} of 12 months${cover ? " + front cover" : "; no separate cover, January is used"})` : `(${photos.length})`}</p>
+    {photos.length ? <div className="mt-2 grid grid-cols-3 gap-2">{shown.map((photo) => <Thumb key={photo.index} url={photo.url} label={calendar ? (photo.index === 12 ? "Front cover" : MONTHS[photo.index] || `Month ${photo.index + 1}`) : `Photo ${photo.index + 1}`} detail="reference only — not sent" />)}</div>
       : <p className="mt-1 font-bold text-[#c94758]">The customer did not upload any photo.</p>}
-    {calendar && photos.length < 12 && photos.length > 0 && <p className="mt-2 text-[#8a5a00]">Only {photos.length} of the 12 months have a photo; the other months will be blank in the calendar unless you fill them.</p>}
+    {calendar && months < 12 && months > 0 && <p className="mt-2 text-[#8a5a00]">Only {months} of the 12 months have a photo; the other months will be blank in the calendar unless you fill them.</p>}
   </div>;
 }

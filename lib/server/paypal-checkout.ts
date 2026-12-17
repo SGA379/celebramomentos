@@ -1,29 +1,46 @@
 import { Prisma } from "@prisma/client";
 import { markOrderFailed } from "./checkout";
+import { canAccessOrder, type GuestSession } from "./auth";
 import { serializeOrder } from "./orders";
+import { purchaseItems, type PurchaseItem } from "@/lib/purchase-items";
 import { PayPalError, approvalUrl, capturePayPalOrder, firstCapture, getPayPalOrder, toCents, type PayPalOrder } from "./paypal";
 import { prisma } from "./prisma";
 import { handlePaidOrderInBackground } from "@/lib/pod/fulfillment";
 import { sendOrderConfirmationInBackground } from "@/lib/server/order-email";
+import { paypalEnvironment, recordedPaymentEnvironment } from "@/lib/server/payment-environment";
 
+// livePayment: the payment was recorded as taken with the live PayPal API (real money). Sandbox payments are
+// never reported as ad conversions. purchaseItems: the order's stored lines for the purchase event's `items`.
+// guest: the order was placed without an account, so the return page has no "my account" to send them to.
+type PayPalResultBase = { order: ReturnType<typeof serializeOrder>; purchaseItems: PurchaseItem[]; livePayment: boolean; guest: boolean };
 export type PayPalResult =
-  | { status: "paid" | "pending" | "cancelled" | "failed"; order: ReturnType<typeof serializeOrder>; message?: string }
-  | { status: "declined"; order: ReturnType<typeof serializeOrder>; approvalUrl: string | null }
-  | { status: "not_approved"; order: ReturnType<typeof serializeOrder>; approvalUrl: string | null };
+  | PayPalResultBase & { status: "paid" | "pending" | "cancelled" | "failed"; message?: string }
+  | PayPalResultBase & { status: "declined"; approvalUrl: string | null }
+  | PayPalResultBase & { status: "not_approved"; approvalUrl: string | null };
 
 const PAID_STATUSES = new Set(["PAID", "PROCESSING", "SHIPPED", "DELIVERED"]);
 
-async function findCustomerPayment(customerId: string, paypalOrderId: string) {
-  const payment = await prisma.payment.findUnique({ where: { paypalOrderId }, include: { order: { include: { items: true, discountUsages: true } } } });
-  if (!payment || payment.provider !== "paypal" || payment.order.customerId !== customerId) return null;
+// The signed-in customer, or the guest session, checking out in this browser.
+export type PayPalBuyer = { customer: { id: string } | null; guest: GuestSession | null };
+
+// The payment, only when this buyer may act on its order (their account's order, or their guest order).
+async function findCustomerPayment(buyer: PayPalBuyer, paypalOrderId: string) {
+  const payment = await findPayPalPayment(paypalOrderId);
+  if (!payment || payment.provider !== "paypal" || !canAccessOrder(payment.order, buyer)) return null;
   return payment;
+}
+
+async function findPayPalPayment(paypalOrderId: string) {
+  return prisma.payment.findUnique({ where: { paypalOrderId }, include: { order: { include: { items: true, discountUsages: true } } } });
 }
 
 type CustomerPayment = NonNullable<Awaited<ReturnType<typeof findCustomerPayment>>>;
 
 async function result(payment: CustomerPayment, status: PayPalResult["status"], extra: Record<string, unknown> = {}) {
   const order = await prisma.order.findUniqueOrThrow({ where: { id: payment.orderId }, include: { items: true } });
-  return { status, order: serializeOrder(order), ...extra } as PayPalResult;
+  // Read after the capture was stored, so it is the environment recorded with this payment (not today's PAYPAL_MODE).
+  const stored = await prisma.payment.findUnique({ where: { id: payment.id }, select: { raw: true } });
+  return { status, order: serializeOrder(order), purchaseItems: purchaseItems(order.items), guest: !order.customerId, livePayment: recordedPaymentEnvironment(stored?.raw) === "live", ...extra } as PayPalResult;
 }
 
 function existingStatus(payment: CustomerPayment): PayPalResult["status"] | null {
@@ -39,7 +56,8 @@ async function applyPayPalOrder(payment: CustomerPayment, paypalOrder: PayPalOrd
   const order = payment.order;
   const capture = firstCapture(paypalOrder);
   const unit = paypalOrder.purchase_units?.[0];
-  const raw = { paypalOrderId: paypalOrder.id, paypalStatus: paypalOrder.status, captureId: capture?.id, captureStatus: capture?.status, captureReason: capture?.status_details?.reason } as Prisma.InputJsonValue;
+  // environment: the PayPal API (live / sandbox) the order was read from; print orders are only sent for payments of the site's own environment.
+  const raw = { paypalOrderId: paypalOrder.id, paypalStatus: paypalOrder.status, captureId: capture?.id, captureStatus: capture?.status, captureReason: capture?.status_details?.reason, environment: paypalEnvironment() } as Prisma.InputJsonValue;
   if (!capture) return result(payment, "pending");
   const matches = (unit?.custom_id || unit?.reference_id) === order.id && capture.amount.currency_code.toUpperCase() === order.currency.toUpperCase() && toCents(capture.amount.value) === order.totalCents;
   if (!matches) {
@@ -56,8 +74,9 @@ async function applyPayPalOrder(payment: CustomerPayment, paypalOrder: PayPalOrd
         return;
       }
       await tx.payment.update({ where: { id: payment.id }, data: { status: "SUCCEEDED", paypalCaptureId: capture.id, raw } });
-      if (order.discountUsages.length) await tx.discount.update({ where: { id: order.discountUsages[0].discountId }, data: { usedCount: { increment: 1 } } });
-      if (order.customerId) await tx.cartLine.deleteMany({ where: { customerId: order.customerId } });
+      if (order.discountUsages.length) await tx.discount.update({ where: { id: order.discountUsages[0].discountId }, data: { usedCount: { increment: 1 } }, select: { id: true } });
+      const lineIds = Array.isArray(order.cartLineIds) ? order.cartLineIds.filter((value): value is string => typeof value === "string") : [];
+      if (order.customerId) await tx.cartLine.deleteMany({ where: lineIds.length ? { customerId: order.customerId, id: { in: lineIds } } : { customerId: order.customerId } });
     });
     const refreshed = await prisma.order.findUniqueOrThrow({ where: { id: order.id }, select: { status: true } });
     if (PAID_STATUSES.has(refreshed.status)) {
@@ -77,8 +96,8 @@ async function applyPayPalOrder(payment: CustomerPayment, paypalOrder: PayPalOrd
   return result(payment, "failed", { message: "PayPal no ha completado el pago. No se ha realizado ningún cargo." });
 }
 
-export async function finalizePayPalPayment(customerId: string, paypalOrderId: string): Promise<PayPalResult | null> {
-  const payment = await findCustomerPayment(customerId, paypalOrderId);
+export async function finalizePayPalPayment(buyer: PayPalBuyer, paypalOrderId: string): Promise<PayPalResult | null> {
+  const payment = await findCustomerPayment(buyer, paypalOrderId);
   if (!payment) return null;
   const known = existingStatus(payment);
   // Already finalised: never capture twice.
@@ -112,15 +131,33 @@ export async function finalizePayPalPayment(customerId: string, paypalOrderId: s
   return result(payment, "not_approved", { approvalUrl: approvalUrl(paypalOrder) });
 }
 
-export async function cancelPayPalPayment(customerId: string, paypalOrderId: string): Promise<PayPalResult | null> {
-  const payment = await findCustomerPayment(customerId, paypalOrderId);
+// Reconciles a signed PayPal webhook without requiring a browser session. The
+// provider order is fetched again, so a forged or stale webhook cannot mark an
+// order paid. This is also safe when the customer already completed the return
+// flow: existingStatus() prevents a second capture or cart deletion.
+export async function reconcilePayPalPayment(paypalOrderId: string): Promise<PayPalResult | null> {
+  const payment = await findPayPalPayment(paypalOrderId);
+  if (!payment || payment.provider !== "paypal") return null;
+  const known = existingStatus(payment);
+  if (known) return result(payment, known);
+  const paypalOrder = await getPayPalOrder(paypalOrderId);
+  if (paypalOrder.status === "COMPLETED") return applyPayPalOrder(payment, paypalOrder);
+  if (paypalOrder.status === "VOIDED") {
+    await markOrderFailed(payment.orderId, "CANCELLED", "PayPal order voided");
+    return result(payment, "cancelled");
+  }
+  return result(payment, "pending");
+}
+
+export async function cancelPayPalPayment(buyer: PayPalBuyer, paypalOrderId: string): Promise<PayPalResult | null> {
+  const payment = await findCustomerPayment(buyer, paypalOrderId);
   if (!payment) return null;
   const known = existingStatus(payment);
   if (known) return result(payment, known);
   const paypalOrder = await getPayPalOrder(paypalOrderId);
   // An approved or completed order is reconciled instead of cancelled so a
   // payment that went through is never lost.
-  if (paypalOrder.status === "APPROVED" || paypalOrder.status === "COMPLETED") return finalizePayPalPayment(customerId, paypalOrderId);
+  if (paypalOrder.status === "APPROVED" || paypalOrder.status === "COMPLETED") return finalizePayPalPayment(buyer, paypalOrderId);
   await markOrderFailed(payment.orderId, "CANCELLED", "Cancelled by the customer at PayPal");
   return result(payment, "cancelled");
 }

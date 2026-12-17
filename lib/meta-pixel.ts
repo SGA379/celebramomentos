@@ -27,9 +27,11 @@ export function trackPixel(event: PixelEvent, params?: PixelParams, eventId?: st
 const PURCHASES_KEY = "celebra-pixel-purchases-v1";
 
 // Purchase is sent once per order, only with the server-confirmed total, and with
-// eventID "purchase-<order number>" so Meta can also deduplicate it.
-export function trackPurchaseOnce(orderNumber: string, value: number, contentIds: string[] = []) {
-  if (!orderNumber || !Number.isFinite(value) || value <= 0 || !pixelReady()) return false;
+// eventID "purchase-<order number>" so Meta can also deduplicate it. Only payments the server
+// reports as live (real money) count: Stripe test mode and the PayPal sandbox are never purchases,
+// even though local development shares the database and the Pixel with production.
+export function trackPurchaseOnce(orderNumber: string, value: number, livePayment: boolean, contentIds: string[] = []) {
+  if (livePayment !== true || !orderNumber || !Number.isFinite(value) || value <= 0 || !pixelReady()) return false;
   let sent: string[] = [];
   try { sent = JSON.parse(window.localStorage.getItem(PURCHASES_KEY) || "[]"); } catch { sent = []; }
   if (sent.includes(orderNumber)) return false;

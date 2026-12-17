@@ -32,8 +32,8 @@ describe("Meta Pixel events", () => {
   it("sends Purchase once per order with an eventID for deduplication", () => {
     saveConsent("granted");
     window.fbq = vi.fn();
-    expect(trackPurchaseOnce("CM-123", 34.99, ["p1"])).toBe(true);
-    expect(trackPurchaseOnce("CM-123", 34.99, ["p1"])).toBe(false);
+    expect(trackPurchaseOnce("CM-123", 34.99, true, ["p1"])).toBe(true);
+    expect(trackPurchaseOnce("CM-123", 34.99, true, ["p1"])).toBe(false);
     expect(window.fbq).toHaveBeenCalledTimes(1);
     expect(window.fbq).toHaveBeenCalledWith("track", "Purchase", { currency: "EUR", value: 34.99, content_type: "product", content_ids: ["p1"] }, { eventID: "purchase-CM-123" });
   });
@@ -41,10 +41,19 @@ describe("Meta Pixel events", () => {
   it("refuses a Purchase without a real order number or amount", () => {
     saveConsent("granted");
     window.fbq = vi.fn();
-    expect(trackPurchaseOnce("", 10)).toBe(false);
-    expect(trackPurchaseOnce("CM-1", Number.NaN)).toBe(false);
-    expect(trackPurchaseOnce("CM-1", 0)).toBe(false);
+    expect(trackPurchaseOnce("", 10, true)).toBe(false);
+    expect(trackPurchaseOnce("CM-1", Number.NaN, true)).toBe(false);
+    expect(trackPurchaseOnce("CM-1", 0, true)).toBe(false);
     expect(window.fbq).not.toHaveBeenCalled();
+  });
+
+  it("never sends a Purchase for a test-mode / sandbox payment, and does not mark the order as sent", () => {
+    saveConsent("granted");
+    window.fbq = vi.fn();
+    expect(trackPurchaseOnce("CM-9", 34.99, false)).toBe(false);
+    expect(trackPurchaseOnce("CM-9", 34.99, undefined as unknown as boolean)).toBe(false);
+    expect(window.fbq).not.toHaveBeenCalled();
+    expect(window.localStorage.getItem("celebra-pixel-purchases-v1")).toBeNull();
   });
 
   it("remembers the visitor's choice", () => {

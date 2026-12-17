@@ -1,9 +1,10 @@
 import type { Prisma } from "@prisma/client";
 import { CARD_SIZES, SHARE_DISCOUNT_CODE, templates } from "@/lib/data";
-import { normalizeCrop } from "@/lib/crop";
+import { normalizeCrop, normalizeMugCrops } from "@/lib/crop";
 import { PodApiError } from "@/lib/pod/http";
+import { unavailableCombination } from "@/lib/pod/catalog";
 import { linkedProductgroup, phoneModel, printeersCatalogReady } from "@/lib/pod/printeers/catalog";
-import { MAX_PRODUCT_PHOTOS, PRODUCT_KIND_INFO, podProviderFor, requiredPhotoCount, variantAttributes, type CatalogProduct } from "@/lib/products";
+import { CALENDAR_PHOTOS, MAX_PRODUCT_PHOTOS, MAX_SELECTION_PHOTOS, PRODUCT_KIND_INFO, podProviderFor, requiredPhotoCount, variantAttributes, type CatalogProduct } from "@/lib/products";
 import { getDeliveryPriceCents } from "@/lib/shipping";
 import type { CartItem, CatalogSelection, ProductSelection } from "@/lib/store";
 import { prisma } from "./prisma";
@@ -26,17 +27,19 @@ export async function ensureCatalog() {
     update: {},
     create: { slug: "express", name: "Entrega express", priceCents: 800, freeFromCents: 3500, active: true },
   });
-  await prisma.discount.upsert({
-    where: { code: "HOLA10" },
-    update: {},
-    create: { code: "HOLA10", percentage: 10, active: true },
-  });
-  // Reusable coupon for customers who share their creation (checked by hand, no usage cap).
-  await prisma.discount.upsert({
-    where: { code: SHARE_DISCOUNT_CODE },
-    update: {},
-    create: { code: SHARE_DISCOUNT_CODE, percentage: 10, active: true },
-  });
+  await seedDiscountCodes();
+}
+
+// The starter codes are created once, on a new shop. Afterwards the admin owns them: one that was renamed or
+// deleted in Admin → Discount codes is never created again.
+const DISCOUNT_SEED_KEY = "discount_codes_seeded";
+// HOLA10, and the reusable coupon for customers who share their creation (checked by hand, no usage cap).
+const STARTER_DISCOUNTS = ["HOLA10", SHARE_DISCOUNT_CODE];
+
+export async function seedDiscountCodes() {
+  if (await prisma.siteSetting.findUnique({ where: { key: DISCOUNT_SEED_KEY }, select: { id: true } })) return;
+  for (const code of STARTER_DISCOUNTS) await prisma.discount.upsert({ where: { code }, update: {}, create: { code, percentage: 10, active: true }, select: { id: true } });
+  await prisma.siteSetting.upsert({ where: { key: DISCOUNT_SEED_KEY }, update: {}, create: { key: DISCOUNT_SEED_KEY, value: new Date().toISOString(), isSecret: true } });
 }
 
 const UNAVAILABLE_PRODUCT = "Este producto ya no está disponible. Elimínalo de tu cesta para continuar.";
@@ -88,10 +91,19 @@ async function resolveCatalogSelection(selection: CatalogSelection): Promise<Cat
     if (!adminKeys.has(key) && value.trim()) options[key] = value.trim();
   }
   if (printeers && !product.options.some(isModelOption)) options.modelo = printeers.name;
-  const photos = selection.photos.slice(0, MAX_PRODUCT_PHOTOS);
+  // A calendar keeps its optional front cover after the 12 months (photos[12]); other products have up to 12.
+  const calendar = selection.productKind === "CALENDAR";
+  const photos = selection.photos.slice(0, calendar ? MAX_SELECTION_PHOTOS : MAX_PRODUCT_PHOTOS);
   const metadata = product.metadata as CatalogProduct["metadata"];
-  const requiredPhotos = requiredPhotoCount({ metadata }, variant);
-  if (photos.filter(Boolean).length < requiredPhotos) throw new CatalogError(requiredPhotos === 1 ? "Sube tu fotografía para este producto." : `Sube ${requiredPhotos} fotografías para este producto.`, 400);
+  // Never take payment for a combination the print shop cannot make.
+  const unavailable = unavailableCombination({ kind: selection.productKind, provider: podProviderFor(selection.productKind, variant?.provider || metadata?.provider), productName: product.name, variantName, podSku: variant?.podSku || null, options, photoCount: Math.max(1, photos.filter(Boolean).length), cardSize: null, cardSku: null });
+  if (unavailable) throw new CatalogError(unavailable.reason === "orientation" ? `Este tamaño solo está disponible en ${unavailable.available.toLowerCase()}. Cambia la orientación o elige otro tamaño.` : "Este tamaño no está disponible ahora mismo. Elige otro tamaño.", 400);
+  const requiredPhotos = requiredPhotoCount({ metadata, kind: selection.productKind }, variant);
+  // Calendars: every month needs its own photo (the cover does not count as a month).
+  if ((calendar ? photos.slice(0, CALENDAR_PHOTOS) : photos).filter(Boolean).length < requiredPhotos) throw new CatalogError(requiredPhotos === 1 ? "Sube tu fotografía para este producto." : `Sube ${requiredPhotos} fotografías para este producto.`, 400);
+  // A mug designed with the two-sided studio (it carries the framing of each side) is printed from two
+  // independent images, so both must be there; a one-image mug is only an older cart line (no framing).
+  if (selection.productKind === "MUG" && selection.mugCrops && !(photos[0] && photos[1])) throw new CatalogError("Sube una imagen para la parte frontal de la taza y otra para la trasera.", 400);
   return {
     ...selection,
     options,
@@ -102,6 +114,8 @@ async function resolveCatalogSelection(selection: CatalogSelection): Promise<Cat
     image: product.images[0]?.asset.url || null,
     provider: podProviderFor(selection.productKind, variant?.provider || metadata?.provider),
     sku: variant?.podSku || null,
+    crop: selection.productKind === "MUG" ? normalizeCrop(selection.crop) : null,
+    mugCrops: selection.productKind === "MUG" && selection.mugCrops ? normalizeMugCrops(selection.mugCrops, selection.crop) : null,
     // Only what the server checked is kept; anything else the browser sent is dropped.
     printeers: printeers ? { productReference: printeers.reference, crop: normalizeCrop(selection.printeers?.crop), printMm: printeers.printMm } : null,
   };
@@ -109,12 +123,15 @@ async function resolveCatalogSelection(selection: CatalogSelection): Promise<Cat
 
 const MODEL_OPTION = /modelo|model|móvil|movil|telem/i;
 
-// The Printeers model of a phone case selection, or null when the product is not linked
-// to Printeers (or Printeers is not configured), in which case the admin model list applies.
+// The Printeers model of a phone case selection (checked against Printeers). A phone case that is
+// not linked to Printeers, or has no valid model, is refused.
 async function resolvePrinteersModel(selection: CatalogSelection, metadata: unknown) {
   if (selection.productKind !== "PHONE_CASE") return null;
   const group = linkedProductgroup(metadata);
-  if (!group || !printeersCatalogReady()) return null;
+  // Phone cases are made only by Printeers, from the exact Printeers model the customer picks. A case
+  // type that is not linked to a Printeers product group (or Printeers not set up) cannot be sold:
+  // its order could never be produced (this used to accept a typed model name and then block).
+  if (!group || !printeersCatalogReady()) throw new CatalogError("Esta funda no está disponible ahora mismo. Elige otro tipo de funda.", 409);
   const reference = selection.printeers?.productReference;
   if (!reference) throw new CatalogError("Elige el modelo de tu móvil.", 400);
   try {
