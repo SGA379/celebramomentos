@@ -46,6 +46,90 @@ const reviews = [
     },
   },
   {
+    name: "Amparo Ferreira.",
+    tint: "bg-[#fde8e4] text-[#ee5264]",
+    es: {
+      quote:
+        "Compré el cuadro pequeño para probar y se lo regalé a mis padres; les encantó. La calidad es mejor de lo que esperaba y es muy fácil de montar. Ahora necesito comprar uno más grande, porque quieren llenar esa pared con fotos nuestras.",
+      detail: "Arte de pared ",
+    },
+    pt: {
+      quote:
+        "Comprei o quadro pequeno para testar e dei de presente para os meus pais; eles adoraram. A qualidade é melhor do que eu esperava e é muito fácil de montar. Agora preciso comprar um maior, porque eles querem encher aquela parede com fotos nossas.",
+      detail: "Arte de parede",
+    },
+  },
+  {
+    name: "Jon Ander Irigoyen.",
+    tint: "bg-[#fde8e4] text-[#ee5264]",
+    es: {
+      quote:
+        "Los imanes llegaron muy rápido y nos gustan mucho, quedan major de lo que nos esperábamos!",
+      detail: "Imanes",
+    },
+    pt: {
+      quote:
+        "Os ímãs chegaram bem rápido e nós gostamos muito; ficaram ainda melhores do que esperávamos!",
+      detail: "Ímãs",
+    },
+  },
+  {
+    name: "Juan José Martínez.",
+    tint: "bg-[#fde8e4] text-[#ee5264]",
+    es: {
+      quote:
+        "Le he Regalado ésta taza a mi padre por su cumpleaños y se ha convertido en su taza favorita, la usa hasta para el agua. La verdad es que ha quedado muy bonita y que tenga el asa coloreada y por dentro también le da un toque bonito.",
+      detail: "Tazas de cerámica",
+    },
+    pt: {
+      quote:
+        "Dei esta caneca de presente para o meu pai no aniversário dele, e ela virou a sua caneca favorita; ele a usa até para beber água. A verdade é que ela ficou muito bonita, e o fato de ter a alça colorida — e também a parte interna — dá um toque bem legal.",
+      detail: "Canecas de cerâmica",
+    },
+  },
+  {
+    name: "Beatriz García.",
+    tint: "bg-[#fde8e4] text-[#ee5264]",
+    es: {
+      quote:
+        "Le he Regalado a mi marido por Nuestro aniversario éste cuadro con una foto de nuestra luna de miel. He cogido un tamaño mediano y me gusta mucho como queda en el salón. El material de la madera también y cómo se cuelga también me gusta porque es algo diferente y le da un toque más bohemia.",
+      detail: "Arte de pared",
+    },
+    pt: {
+      quote:
+        "Dei de presente ao meu marido, pelo nosso aniversário, este quadro com uma foto da nossa lua de mel. Escolhi um tamanho médio e gostei muito de como ele ficou na sala. Também gostei do material da madeira e da forma como ele é pendurado, pois é algo diferente e dá um toque mais boêmio.",
+      detail: "Arte de parede",
+    },
+  },
+  {
+    name: "Susana Costa.",
+    tint: "bg-[#fde8e4] text-[#ee5264]",
+    es: {
+      quote:
+        "A mi marido le encantó la tarjeta y le pareció muy graciosa. Tiene el formato de la revista Lecturas; quedó muy bonita y es un recuerdo diferente.",
+      detail: "Tarjeta personalizada",
+    },
+    pt: {
+      quote:
+        "Meu marido adorou o cartão e achou muito engraçado. É no formato da revista Lecturas; ficou muito bonito e é uma lembrança diferente.",
+      detail: "Cartão personalizado",
+    },
+  },
+  {
+    name: "Miguel gonçalves.",
+    tint: "bg-[#fde8e4] text-[#ee5264]",
+    es: {
+      quote:
+        "Le di esta tarjeta a mi novia junto con el anillo de compromiso, ¡y se emocionó aún más con la tarjeta que con el anillo o con la propia propuesta de matrimonio! Es realmente hermosa y llegó muy rápido; es muy original. Volveré a comprar.",
+      detail: "Tarjeta personalizada",
+    },
+    pt: {
+      quote:
+        "Dei este cartão à minha namorada junto com o anel de noivado, e ela ficou ainda mais empolgada com o cartão do que com o anel ou com o próprio pedido de casamento! É realmente lindo e chegou bem rápido — muito original. Vou comprar novamente.",
+      detail: "Cartão personalizado",
+    },
+  },
+  {
     name: "João P.",
     tint: "bg-[#fff1c7] text-[#b7791f]",
     es: {
