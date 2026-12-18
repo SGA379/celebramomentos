@@ -1,10 +1,11 @@
 "use client";
 
 import { usePublicSettings } from "@/lib/public-settings";
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { CatalogProduct, ProductKind } from "@/lib/products";
 import { HOMEPAGE_IMAGE_DEFAULTS, type HomepageImageId, type HomepageImages } from "@/lib/homepage-images";
 import Link from "next/link";
+import Image from "next/image";
 import { useSelector } from "react-redux";
 import { Icon } from "@/components/icons";
 import { BundlesSection } from "@/components/bundles";
@@ -32,128 +33,134 @@ const overlay = (rgb: string) =>
 
 const reviews = [
   {
-    name: "María G.",
-    tint: "bg-[#fde8e4] text-[#ee5264]",
+    name: "Amparo Ferreira",
+    photos: [{
+      src: "/images/Amparo%20Ferreira.png",
+      width: 156,
+      height: 196,
+      alt: {
+        es: "Cuadro personalizado con una fotografía familiar colgado en una pared",
+        pt: "Quadro personalizado com uma fotografia de família pendurado na parede",
+      },
+    }],
     es: {
-      quote:
-        "La tarjeta quedó incluso mejor de lo que imaginaba. Fue un regalo de verdad.",
-      detail: "Tarjeta personalizada",
+      quote: "Compré el cuadro pequeño para probar y se lo regalé a mis padres; les encantó. La calidad es mejor de lo que esperaba y es muy fácil de montar. Ahora necesito comprar uno más grande, porque quieren llenar esa pared con fotos nuestras.",
+      detail: "Arte de pared",
     },
     pt: {
-      quote:
-        "O cartão ficou ainda melhor do que eu imaginava. Foi um presente a sério.",
-      detail: "Cartão personalizado",
-    },
-  },
-  {
-    name: "Amparo Ferreira.",
-    tint: "bg-[#fde8e4] text-[#ee5264]",
-    es: {
-      quote:
-        "Compré el cuadro pequeño para probar y se lo regalé a mis padres; les encantó. La calidad es mejor de lo que esperaba y es muy fácil de montar. Ahora necesito comprar uno más grande, porque quieren llenar esa pared con fotos nuestras.",
-      detail: "Arte de pared ",
-    },
-    pt: {
-      quote:
-        "Comprei o quadro pequeno para testar e dei de presente para os meus pais; eles adoraram. A qualidade é melhor do que eu esperava e é muito fácil de montar. Agora preciso comprar um maior, porque eles querem encher aquela parede com fotos nossas.",
+      quote: "Comprei o quadro pequeno para testar e dei de presente para os meus pais; eles adoraram. A qualidade é melhor do que eu esperava e é muito fácil de montar. Agora preciso comprar um maior, porque eles querem encher aquela parede com fotos nossas.",
       detail: "Arte de parede",
     },
   },
   {
-    name: "Jon Ander Irigoyen.",
-    tint: "bg-[#fde8e4] text-[#ee5264]",
+    name: "Jon Ander Irigoyen",
+    photos: [{
+      src: "/images/Jon%20Ander%20Irigoyen.png",
+      width: 152,
+      height: 202,
+      alt: {
+        es: "Imanes personalizados con fotografías colocados en la puerta de un frigorífico",
+        pt: "Ímanes personalizados com fotografias colocados na porta de um frigorífico",
+      },
+    }],
     es: {
-      quote:
-        "Los imanes llegaron muy rápido y nos gustan mucho, quedan major de lo que nos esperábamos!",
+      quote: "Los imanes llegaron muy rápido y nos gustan mucho, quedan major de lo que nos esperábamos!",
       detail: "Imanes",
     },
     pt: {
-      quote:
-        "Os ímãs chegaram bem rápido e nós gostamos muito; ficaram ainda melhores do que esperávamos!",
+      quote: "Os ímãs chegaram bem rápido e nós gostamos muito; ficaram ainda melhores do que esperávamos!",
       detail: "Ímãs",
     },
   },
   {
-    name: "Juan José Martínez.",
-    tint: "bg-[#fde8e4] text-[#ee5264]",
+    name: "Juan José Martínez",
+    photos: [{
+      src: "/images/Juan%20Jos%C3%A9%20Mart%C3%ADnez.png",
+      width: 163,
+      height: 217,
+      alt: {
+        es: "Taza de cerámica personalizada con fotografías sobre una encimera",
+        pt: "Caneca de cerâmica personalizada com fotografias sobre uma bancada",
+      },
+    }],
     es: {
-      quote:
-        "Le he Regalado ésta taza a mi padre por su cumpleaños y se ha convertido en su taza favorita, la usa hasta para el agua. La verdad es que ha quedado muy bonita y que tenga el asa coloreada y por dentro también le da un toque bonito.",
+      quote: "Le he Regalado ésta taza a mi padre por su cumpleaños y se ha convertido en su taza favorita, la usa hasta para el agua. La verdad es que ha quedado muy bonita y que tenga el asa coloreada y por dentro también le da un toque bonito.",
       detail: "Tazas de cerámica",
     },
     pt: {
-      quote:
-        "Dei esta caneca de presente para o meu pai no aniversário dele, e ela virou a sua caneca favorita; ele a usa até para beber água. A verdade é que ela ficou muito bonita, e o fato de ter a alça colorida — e também a parte interna — dá um toque bem legal.",
+      quote: "Dei esta caneca de presente para o meu pai no aniversário dele, e ela virou a sua caneca favorita; ele a usa até para beber água. A verdade é que ela ficou muito bonita, e o fato de ter a alça colorida — e também a parte interna — dá um toque bem legal.",
       detail: "Canecas de cerâmica",
     },
   },
   {
-    name: "Beatriz García.",
-    tint: "bg-[#fde8e4] text-[#ee5264]",
+    name: "Beatriz García",
+    photos: [{
+      src: "/images/Beatriz%20Garc%C3%ADa.png",
+      width: 194,
+      height: 291,
+      alt: {
+        es: "Cuadro personalizado con una fotografía de una pareja en la playa, colgado en un salón",
+        pt: "Quadro personalizado com uma fotografia de um casal na praia, pendurado numa sala",
+      },
+    }],
     es: {
-      quote:
-        "Le he Regalado a mi marido por Nuestro aniversario éste cuadro con una foto de nuestra luna de miel. He cogido un tamaño mediano y me gusta mucho como queda en el salón. El material de la madera también y cómo se cuelga también me gusta porque es algo diferente y le da un toque más bohemia.",
+      quote: "Le he Regalado a mi marido por Nuestro aniversario éste cuadro con una foto de nuestra luna de miel. He cogido un tamaño mediano y me gusta mucho como queda en el salón. El material de la madera también y cómo se cuelga también me gusta porque es algo diferente y le da un toque más bohemia.",
       detail: "Arte de pared",
     },
     pt: {
-      quote:
-        "Dei de presente ao meu marido, pelo nosso aniversário, este quadro com uma foto da nossa lua de mel. Escolhi um tamanho médio e gostei muito de como ele ficou na sala. Também gostei do material da madeira e da forma como ele é pendurado, pois é algo diferente e dá um toque mais boêmio.",
+      quote: "Dei de presente ao meu marido, pelo nosso aniversário, este quadro com uma foto da nossa lua de mel. Escolhi um tamanho médio e gostei muito de como ele ficou na sala. Também gostei do material da madeira e da forma como ele é pendurado, pois é algo diferente e dá um toque mais boêmio.",
       detail: "Arte de parede",
     },
   },
   {
-    name: "Susana Costa.",
-    tint: "bg-[#fde8e4] text-[#ee5264]",
+    name: "Susana Costa",
+    photos: [{
+      src: "/images/Susana%20Costa.png",
+      width: 162,
+      height: 243,
+      alt: {
+        es: "Tarjeta personalizada con diseño de revista y una fotografía de pareja sobre una mesa",
+        pt: "Cartão personalizado em formato de revista com uma fotografia de casal sobre uma mesa",
+      },
+    }],
     es: {
-      quote:
-        "A mi marido le encantó la tarjeta y le pareció muy graciosa. Tiene el formato de la revista Lecturas; quedó muy bonita y es un recuerdo diferente.",
+      quote: "A mi marido le encantó la tarjeta y le pareció muy graciosa. Tiene el formato de la revista Lecturas; quedó muy bonita y es un recuerdo diferente.",
       detail: "Tarjeta personalizada",
     },
     pt: {
-      quote:
-        "Meu marido adorou o cartão e achou muito engraçado. É no formato da revista Lecturas; ficou muito bonito e é uma lembrança diferente.",
+      quote: "Meu marido adorou o cartão e achou muito engraçado. É no formato da revista Lecturas; ficou muito bonito e é uma lembrança diferente.",
       detail: "Cartão personalizado",
     },
   },
   {
-    name: "Miguel gonçalves.",
-    tint: "bg-[#fde8e4] text-[#ee5264]",
+    name: "Miguel Gonçalves",
+    photos: [
+      {
+        src: "/images/Miguel%20gon%C3%A7alves.png",
+        width: 121,
+        height: 161,
+        alt: {
+          es: "Tarjeta personalizada de compromiso con una fotografía de pareja y corazones",
+          pt: "Cartão personalizado de noivado com uma fotografia do casal e corações",
+        },
+      },
+      {
+        src: "/images/Miguel%20gon%C3%A7alves%202.png",
+        width: 144,
+        height: 191,
+        alt: {
+          es: "Tarjeta personalizada de compromiso abierta y colocada sobre una mesa",
+          pt: "Cartão personalizado de noivado aberto sobre uma mesa",
+        },
+      },
+    ],
     es: {
-      quote:
-        "Le di esta tarjeta a mi novia junto con el anillo de compromiso, ¡y se emocionó aún más con la tarjeta que con el anillo o con la propia propuesta de matrimonio! Es realmente hermosa y llegó muy rápido; es muy original. Volveré a comprar.",
+      quote: "Le di esta tarjeta a mi novia junto con el anillo de compromiso, ¡y se emocionó aún más con la tarjeta que con el anillo o con la propia propuesta de matrimonio! Es realmente hermosa y llegó muy rápido; es muy original. Volveré a comprar.",
       detail: "Tarjeta personalizada",
     },
     pt: {
-      quote:
-        "Dei este cartão à minha namorada junto com o anel de noivado, e ela ficou ainda mais empolgada com o cartão do que com o anel ou com o próprio pedido de casamento! É realmente lindo e chegou bem rápido — muito original. Vou comprar novamente.",
+      quote: "Dei este cartão à minha namorada junto com o anel de noivado, e ela ficou ainda mais empolgada com o cartão do que com o anel ou com o próprio pedido de casamento! É realmente lindo e chegou bem rápido — muito original. Vou comprar novamente.",
       detail: "Cartão personalizado",
-    },
-  },
-  {
-    name: "João P.",
-    tint: "bg-[#fff1c7] text-[#b7791f]",
-    es: {
-      quote:
-        "El calendario quedó precioso y crear cada página fue muy sencillo.",
-      detail: "Calendario A4",
-    },
-    pt: {
-      quote: "O calendário ficou lindo e criar cada página foi muito simples.",
-      detail: "Calendário A4",
-    },
-  },
-  {
-    name: "Lucía R.",
-    tint: "bg-[#e3f1e9] text-[#2f7d57]",
-    es: {
-      quote:
-        "Ahora nuestras fotos favoritas forman parte de casa, no solo del móvil.",
-      detail: "Arte de pared",
-    },
-    pt: {
-      quote:
-        "Agora as nossas fotografias favoritas fazem parte da casa, e não só do telemóvel.",
-      detail: "Arte de parede",
     },
   },
 ];
@@ -185,6 +192,11 @@ function useCategoryFromPrices(cardSizeFromCents: number) {
 export default function Home({ homepageImages, bundles = [] }: { homepageImages: HomepageImages; bundles?: BundleView[] }) {
   const language = useSelector((state: RootState) => state.language.language);
   const es = language === "es";
+  const reviewTrackRef = useRef<HTMLDivElement>(null);
+  const moveReviewTrack = (direction: -1 | 1) => {
+    const track = reviewTrackRef.current;
+    if (track) track.scrollBy({ left: direction * track.clientWidth, behavior: "smooth" });
+  };
   const { settings } = usePublicSettings();
   const fromPrices = useCategoryFromPrices(Math.min(...Object.values(settings.cardSizePrices)));
   // "Desde" price of each category, from the products and templates in the database.
@@ -1163,52 +1175,73 @@ export default function Home({ homepageImages, bundles = [] }: { homepageImages:
         <section id="reviews" className="bg-[#fff7f1] py-16 md:py-24">
           <div className="container">
             <SectionHeading
-              eyebrow={es ? "HISTORIAS REALES" : "HISTÓRIAS REAIS"}
-              title={
-                es
-                  ? "Pequeños detalles. Grandes reacciones."
-                  : "Pequenos detalhes. Grandes reações."
-              }
+              eyebrow={es ? "OPINIONES REALES" : "OPINIÕES REAIS"}
+              title={es ? "Lo que dicen nuestros clientes" : "O que dizem os nossos clientes"}
             />
 
-            <div className="mx-auto mt-14 grid max-w-[1180px] gap-6 md:grid-cols-3 lg:gap-8">
+            <div className="mx-auto mt-10 max-w-[1180px]">
+              <div className="mb-4 flex justify-end gap-2">
+                <button
+                  type="button"
+                  aria-label={es ? "Opiniones anteriores" : "Opiniões anteriores"}
+                  onClick={() => moveReviewTrack(-1)}
+                  className="focus-ring flex h-10 w-10 items-center justify-center rounded-full border border-[#eadbd3] bg-white text-xl text-[#182443] transition hover:border-[#ee5264] hover:text-[#ee5264]"
+                >
+                  <span aria-hidden="true">‹</span>
+                </button>
+                <button
+                  type="button"
+                  aria-label={es ? "Opiniones siguientes" : "Opiniões seguintes"}
+                  onClick={() => moveReviewTrack(1)}
+                  className="focus-ring flex h-10 w-10 items-center justify-center rounded-full border border-[#eadbd3] bg-white text-xl text-[#182443] transition hover:border-[#ee5264] hover:text-[#ee5264]"
+                >
+                  <span aria-hidden="true">›</span>
+                </button>
+              </div>
+              <div
+                ref={reviewTrackRef}
+                role="region"
+                aria-roledescription={es ? "carrusel" : "carrossel"}
+                aria-label={es ? "Opiniones de clientes" : "Opiniões dos clientes"}
+                tabIndex={0}
+                className="flex snap-x snap-mandatory gap-4 overflow-x-auto scroll-smooth pb-3"
+              >
               {reviews.map((review) => {
                 const t = es ? review.es : review.pt;
                 return (
                   <figure
                     key={review.name}
-                    className="group relative flex flex-col overflow-hidden rounded-[28px] border border-[#eadbd3] bg-gradient-to-b from-white to-[#fffaf5] p-8 shadow-sm transition duration-300 hover:-translate-y-1 hover:shadow-xl hover:shadow-[#8a564c]/10 lg:p-10"
+                    className="flex w-[88%] shrink-0 snap-start flex-col rounded-[20px] border border-[#eadbd3] bg-white p-6 shadow-[0_8px_24px_rgba(80,48,38,.07)] transition duration-300 hover:-translate-y-0.5 hover:shadow-[0_14px_32px_rgba(80,48,38,.12)] sm:p-7 md:w-[calc(50%_-_0.5rem)] lg:w-[calc(33.333%_-_0.667rem)]"
                   >
-                    <div className="pointer-events-none absolute -right-10 -top-10 h-40 w-40 rounded-full bg-[#f2af27]/15 blur-3xl" />
-                    <div className="relative flex items-center justify-between">
-                      <Stars />
-                      <span
-                        className={`flex h-11 w-11 items-center justify-center rounded-2xl ${review.tint}`}
-                      >
-                        <MomentIcon name="quote" size={20} />
+                    <figcaption className="flex items-center gap-3">
+                      <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[#fff0e8] text-[#ee5264]">
+                        <MomentIcon name="quote" size={16} />
                       </span>
-                    </div>
-                    <blockquote className="serif relative mt-6 flex-1 text-[22px] font-bold leading-9 tracking-[-.01em] text-[#182443]">
-                      “{t.quote}”
-                    </blockquote>
-                    <figcaption className="relative mt-8 flex items-center gap-4 border-t border-[#f0e4dc] pt-6">
-                      <span
-                        className={`flex h-12 w-12 items-center justify-center rounded-full text-base font-black ${review.tint}`}
-                      >
-                        {review.name[0]}
-                      </span>
-                      <span>
-                        <span className="block text-sm font-black text-[#182443]">
-                          {review.name}
-                        </span>
-                        <span className="block text-xs text-[#9297a4]">
-                          {t.detail}
-                        </span>
-                      </span>
+                      <span className="text-sm font-black text-[#182443]">{review.name}</span>
                     </figcaption>
+                    <blockquote className="mt-5 text-[15px] leading-7 text-[#4f586e]">
+                      {t.quote}
+                    </blockquote>
+                    <div className={`mt-5 grid gap-3 ${review.photos.length > 1 ? "grid-cols-2" : "grid-cols-1"}`}>
+                      {review.photos.map((photo) => (
+                        <Image
+                          key={photo.src}
+                          src={photo.src}
+                          alt={es ? photo.alt.es : photo.alt.pt}
+                          width={photo.width}
+                          height={photo.height}
+                          sizes="(max-width: 700px) 100vw, (max-width: 1024px) 50vw, 33vw"
+                          className="h-56 w-full rounded-xl border border-[#f0e4dc] bg-[#fffaf5] object-contain"
+                        />
+                      ))}
+                    </div>
+                    <div className="mt-auto border-t border-[#f0e4dc] pt-4 text-xs font-bold text-[#ee5264]">
+                      {t.detail}
+                    </div>
                   </figure>
                 );
               })}
+              </div>
             </div>
 
             <div className="mx-auto mt-8 grid max-w-[1180px] gap-6 rounded-[28px] border border-[#eadbd3] bg-white p-6 shadow-sm sm:grid-cols-2 lg:grid-cols-4 lg:p-8">
@@ -1383,24 +1416,6 @@ function Transformation({
       </div>
       <h3 className="mt-7 text-center text-base font-black">{label}</h3>
     </article>
-  );
-}
-function Stars() {
-  return (
-    <div className="flex gap-1 text-[#f2af27]" role="img" aria-label="5 / 5">
-      {[0, 1, 2, 3, 4].map((i) => (
-        <svg
-          key={i}
-          width="18"
-          height="18"
-          viewBox="0 0 24 24"
-          fill="currentColor"
-          aria-hidden="true"
-        >
-          <polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2" />
-        </svg>
-      ))}
-    </div>
   );
 }
 function GalleryTile({
