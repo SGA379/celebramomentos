@@ -6,7 +6,7 @@ import { useSelector } from "react-redux";
 import { Icon } from "@/components/icons";
 import { PageIntro, Price, SiteFooter, SiteHeader } from "@/components/site";
 import type { BundleView } from "@/lib/server/bundles";
-import type { RootState } from "@/lib/store";
+import type { RootState } from "@/lib/store"; 
 
 // Promotional packs on the storefront: the list, a pack's page where each product is customised, and the
 // home page section. The saving shown here comes from the server (lib/server/bundles.ts); at checkout the
