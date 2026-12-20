@@ -5,10 +5,14 @@ import { stripe } from "@/lib/server/stripe";
 import { handlePaidOrderInBackground } from "@/lib/pod/fulfillment";
 import { sendOrderConfirmationInBackground } from "@/lib/server/order-email";
 import { stripeEnvironment } from "@/lib/server/payment-environment";
+import { recordStripeRefund } from "@/lib/server/refunds";
 
 export const runtime = "nodejs";
 // Leaves time for the print shop submission that continues after the response.
 export const maxDuration = 60;
+
+// The event id was stored before: this delivery is a repeat of one that was fully processed.
+const isDuplicateEvent = (error: unknown) => error instanceof Error && error.message.includes("Unique constraint");
 
 export async function POST(request: NextRequest) {
   const signature = request.headers.get("stripe-signature");
@@ -19,6 +23,21 @@ export async function POST(request: NextRequest) {
     event = stripe.webhooks.constructEvent(await request.text(), signature, secret);
   } catch {
     return NextResponse.json({ error: "Invalid webhook signature" }, { status: 400 });
+  }
+  // A refund made in the Stripe dashboard: the order is no longer paid, so nothing unsent may be printed.
+  if (event.type === "charge.refunded") {
+    const charge = event.data.object as Stripe.Charge;
+    try {
+      await prisma.$transaction(async (tx) => {
+        await tx.stripeEvent.create({ data: { id: event.id, type: event.type } });
+        await recordStripeRefund(tx, charge);
+      });
+    } catch (error) {
+      if (isDuplicateEvent(error)) return NextResponse.json({ received: true });
+      console.error("Stripe refund could not be recorded", { eventId: event.id, message: error instanceof Error ? error.message.slice(0, 200) : "unknown" });
+      return NextResponse.json({ error: "Webhook processing failed" }, { status: 500 });
+    }
+    return NextResponse.json({ received: true });
   }
   if (!event.type.startsWith("checkout.session.")) return NextResponse.json({ received: true });
   const session = event.data.object as Stripe.Checkout.Session;
@@ -34,7 +53,21 @@ export async function POST(request: NextRequest) {
       if (!payment) return;
       if (event.type === "checkout.session.completed" || event.type === "checkout.session.async_payment_succeeded") {
         const paid = session.payment_status === "paid" && session.amount_total === order.totalCents && session.currency === order.currency;
-        if (!paid || order.status !== "PENDING") return;
+        if (!paid) {
+          // "unpaid" is a payment method still being processed (a later event follows). Paid, but not what the
+          // order costs, is never accepted: it needs a person to look at it.
+          if (session.payment_status === "paid") console.error("Stripe payment does not match its order", { orderId: order.id, eventId: event.id });
+          return;
+        }
+        if (order.status !== "PENDING") {
+          // The money was taken for an order that had been closed meanwhile: kept on the payment so it can be
+          // found and refunded. The order stays closed (nothing is printed), as with PayPal.
+          if (order.status === "CANCELLED" && payment.status !== "SUCCEEDED" && payment.status !== "REFUNDED") {
+            await tx.payment.update({ where: { id: payment.id }, data: { status: "SUCCEEDED", stripePaymentIntentId: typeof session.payment_intent === "string" ? session.payment_intent : undefined, raw: { eventId: event.id, type: event.type, environment: stripeEnvironment(event.livemode), capturedAfterOrderClosed: true } } });
+            console.error("Stripe payment received for a closed order", { orderId: order.id, eventId: event.id });
+          }
+          return;
+        }
         // Claim the order: if the success page's confirm call got there first, there is nothing left to do.
         const claim = await tx.order.updateMany({ where: { id: order.id, status: "PENDING" }, data: { status: "PAID" } });
         if (claim.count === 0) return;
@@ -52,7 +85,7 @@ export async function POST(request: NextRequest) {
   } catch (error) {
     if (error instanceof Stripe.errors.StripeError) return NextResponse.json({ error: "Webhook processing failed" }, { status: 500 });
     // A duplicate event is already fully processed and is safe to acknowledge.
-    if (error instanceof Error && error.message.includes("Unique constraint")) return NextResponse.json({ received: true });
+    if (isDuplicateEvent(error)) return NextResponse.json({ received: true });
     return NextResponse.json({ error: "Webhook processing failed" }, { status: 500 });
   }
   // The payment is verified (signed Stripe event): send the order to the print shops.

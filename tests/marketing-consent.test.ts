@@ -2,7 +2,7 @@
 // link in every email, every change is kept, and only subscribed customers are ever exported. The database is a
 // small in-memory stand-in; the directory's SQL itself was run against a real Postgres engine when it was written.
 import { NextRequest } from "next/server";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 type Row = { id: string; email: string; name: string | null; status: "SUBSCRIBED" | "UNSUBSCRIBED"; unsubscribeToken: string; consentedAt: Date | null; unsubscribedAt: Date | null };
 type Event = { consentId: string; action: string; source: string; statement?: string | null; orderNumber?: string | null };
@@ -190,6 +190,9 @@ describe("CSV", () => {
 describe("the admin export", () => {
   const person = (email: string, consent: "SUBSCRIBED" | "UNSUBSCRIBED" | null, extra: Record<string, unknown> = {}) => ({ email, name: email.split("@")[0], type: email.startsWith("reg") ? "REGISTERED" : "GUEST", customerId: null, orders: 2, spentCents: 4550, lastOrderAt: new Date("2026-12-10T10:00:00Z"), joinedAt: null, consent, consentedAt: consent ? new Date("2026-12-01T10:00:00Z") : null, unsubscribedAt: null, unsubscribeToken: consent ? `${email.length}`.padEnd(48, "f") : null, ...extra });
   const call = (body: unknown = {}) => exportCsv(new NextRequest("http://localhost/api/admin/customers/export", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }));
+  // The shop address the links are built from is set here, so the result does not depend on the machine's .env.
+  beforeEach(() => { vi.stubEnv("APP_URL", ""); vi.stubEnv("NEXT_PUBLIC_APP_URL", "http://localhost:3000"); });
+  afterEach(() => { vi.unstubAllEnvs(); });
   beforeEach(() => { state.directory = [person("gus@example.org", "SUBSCRIBED"), person("ivan@example.org", "UNSUBSCRIBED"), person("hana@example.org", null), person("reg@example.org", "SUBSCRIBED", { name: '=cmd|"/c calc"' })]; });
 
   it("exports only subscribed customers, with their own unsubscribe link and no one who has not agreed", async () => {

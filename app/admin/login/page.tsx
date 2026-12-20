@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { Icon } from "@/components/icons";
 import { LoadingButton } from "@/components/loading-button";
+import { safeReturnTo } from "@/lib/safe-return";
 
 export default function AdminLoginPage() {
   const router = useRouter();
@@ -16,8 +17,7 @@ export default function AdminLoginPage() {
   const [loading, setLoading] = useState(false);
 
   useEffect(() => {
-    const requested = new URLSearchParams(window.location.search).get("returnTo");
-    if (requested?.startsWith("/")) setReturnTo(requested);
+    setReturnTo(safeReturnTo(new URLSearchParams(window.location.search).get("returnTo"), "/admin"));
     if (new URLSearchParams(window.location.search).get("changed") === "password") setNotice("Password changed successfully. Sign in with your new password.");
   }, []);
 

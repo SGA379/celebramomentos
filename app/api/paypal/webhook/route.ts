@@ -2,8 +2,9 @@ import { NextRequest, NextResponse } from "next/server";
 import { Prisma } from "@prisma/client";
 import { handleApiError } from "@/lib/server/http";
 import { prisma } from "@/lib/server/prisma";
-import { paypalWebhookConfigured, verifyPayPalWebhook } from "@/lib/server/paypal";
+import { getPayPalOrder, paypalWebhookConfigured, verifyPayPalWebhook } from "@/lib/server/paypal";
 import { reconcilePayPalPayment } from "@/lib/server/paypal-checkout";
+import { recordPayPalRefund, refundedCaptureId } from "@/lib/server/refunds";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -52,6 +53,18 @@ export async function POST(request: NextRequest) {
   } catch (reason) {
     if (reason instanceof Prisma.PrismaClientKnownRequestError && reason.code === "P2002") return NextResponse.json({ received: true, duplicate: true });
     return handleApiError(reason);
+  }
+  // A refund made in PayPal: the order is no longer paid, so nothing unsent may be printed.
+  if (eventType === "PAYMENT.CAPTURE.REFUNDED") {
+    const captureId = refundedCaptureId(event.resource);
+    if (!captureId) return NextResponse.json({ received: true, matched: false });
+    try {
+      return NextResponse.json({ received: true, refund: await recordPayPalRefund(captureId, getPayPalOrder) });
+    } catch (reason) {
+      await prisma.payPalEvent.delete({ where: { id: eventId } }).catch(() => undefined);
+      console.error("PayPal refund could not be recorded", { eventId, message: reason instanceof Error ? reason.message.slice(0, 200) : "unknown" });
+      return NextResponse.json({ error: "Webhook processing failed" }, { status: 503 });
+    }
   }
   if (!EVENT_TYPES.has(eventType)) return NextResponse.json({ received: true, ignored: eventType });
 

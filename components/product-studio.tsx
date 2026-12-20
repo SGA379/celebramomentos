@@ -9,6 +9,7 @@ import { LoadingButton, holdWhileNavigating } from "@/components/loading-button"
 import { PageIntro, SiteFooter, SiteHeader } from "@/components/site";
 import { MAGNET_SAMPLE_PHOTOS } from "@/lib/data";
 import { captureStudioPreview } from "@/lib/capture-preview";
+import { PackBanner } from "@/components/pack-banner";
 import { bundleVariantFromUrl, useBundleMode } from "@/lib/bundle-mode";
 import { trackPixel } from "@/lib/meta-pixel";
 import { CROP_LIMITS, DEFAULT_CROP, cropRect, mmToPx, normalizeCrop, normalizeMugCrops, type ImageCrop, type MugCrops } from "@/lib/crop";
@@ -17,6 +18,8 @@ import { minimumPhotoSize, photoEnlargement, photoQuality, type PhotoQuality } f
 import { CALENDAR_COVER_INDEX, CALENDAR_PHOTOS, MAX_PRODUCT_PHOTOS, MAX_SELECTION_PHOTOS, podProviderFor, productPrintFile, requiredPhotoCount, type CatalogProduct, type PrintFile, type StudioProductKind } from "@/lib/products";
 import { MAX_UPLOAD_MB, UPLOAD_ACCEPT, UPLOAD_FORMATS, photoGuide, prepareUpload, type PhotoGuide } from "@/lib/image-guide";
 import { RootState, defaultCardCustomization, saveCartItem, type CatalogSelection, type ProductSelection } from "@/lib/store";
+import { CalendarPhotoControls, CalendarPhotoFrame } from "@/components/calendar-photo-frame";
+import { DEFAULT_PLACEMENT, normalizePlacement, placePhoto, viewZoom, type PhotoPlacement } from "@/lib/photo-frame";
 import { PosterHanger, hangerColorFrom, orientationFrom } from "@/components/poster-hanger";
 import { PublishedProducts, catalogImage, catalogImageAlt, useCatalogProducts } from "@/components/published-products";
 
@@ -70,16 +73,20 @@ function usePhotoSizes(photos: (string | null)[]) {
 // The worst photo for its print file: "too_small" (cannot be ordered) or "low" (can be ordered once the
 // customer confirms they accept a less sharp print), with the size that prints sharp; null when every
 // photo is good enough or its size is not known yet.
-// printFileAt: a different print size per photo slot (calendars: the cover is bigger than a month photo).
-function photoCheck(photos: (string | null)[], sizes: Record<string, { width: number; height: number }>, printFile: (PrintFile & { fit?: "cover" | "contain" }) | null, zoom = 1, printFileAt?: (index: number) => (PrintFile & { fit?: "cover" | "contain" }) | null): { level: Extract<PhotoQuality, "low" | "too_small">; index: number; size: { width: number; height: number }; minimum: { width: number; height: number } } | null {
-  if (!printFile && !printFileAt) return null;
+// placementAt: calendars, where each photo has its own frame (in print pixels) and its own placement in it.
+type PlacedSlot = { frame: { width: number; height: number }; placement: PhotoPlacement };
+function photoCheck(photos: (string | null)[], sizes: Record<string, { width: number; height: number }>, printFile: (PrintFile & { fit?: "cover" | "contain" }) | null, zoom = 1, placementAt?: (index: number) => PlacedSlot): { level: Extract<PhotoQuality, "low" | "too_small">; index: number; size: { width: number; height: number }; minimum: { width: number; height: number } } | null {
+  if (!printFile && !placementAt) return null;
   let worst: ReturnType<typeof photoCheck> = null;
   for (const [index, photo] of photos.entries()) {
-    const file = printFileAt?.(index) ?? printFile;
-    if (!file) continue;
     const size = photo ? sizes[photo] : null;
-    const level = size ? photoQuality(photoEnlargement(size, file, zoom)) : "good";
-    if (size && (level === "too_small" || (level === "low" && !worst))) worst = { level, index, size, minimum: minimumPhotoSize(file) };
+    if (!size) continue;
+    const slot = placementAt?.(index);
+    const enlargement = slot ? placePhoto(size, slot.frame, slot.placement).scale : printFile ? photoEnlargement(size, printFile, zoom) : 0;
+    const level = photoQuality(enlargement);
+    // For a placed photo: this same photo, placed the same way, with enough pixels to print sharp.
+    const minimum = slot ? minimumPhotoSize({ width: size.width * enlargement, height: size.height * enlargement }) : minimumPhotoSize(printFile!);
+    if (level === "too_small" || (level === "low" && !worst)) worst = { level, index, size, minimum };
     if (worst?.level === "too_small") break;
   }
   return worst;
@@ -350,10 +357,10 @@ function CatalogControls({ studio, es, sizeLabel, variantName, hideOption }: { s
   </div>;
 }
 
-type StudioAction = { label: string; busy: boolean; disabled?: boolean; hint?: string; onClick: (more?: Partial<CatalogSelection>) => unknown; photos: (string | null)[]; printFile: PrintFile | null; printFileAt?: (index: number) => PrintFile | null; zoom?: number; options: Record<string, string> };
+type StudioAction = { label: string; busy: boolean; disabled?: boolean; hint?: string; onClick: (more?: Partial<CatalogSelection>) => unknown; photos: (string | null)[]; printFile: PrintFile | null; placementAt?: (index: number) => PlacedSlot; zoom?: number; options: Record<string, string> };
 
 // Add-to-cart action for the selected product.
-function catalogAction(studio: StudioCatalog, cart: ReturnType<typeof useStudioCart>, es: boolean, photos: (string | null)[], studioOptions: Record<string, string>, extra: { selection?: Partial<CatalogSelection>; hint?: string; printFile?: PrintFile | null; printFileAt?: (index: number) => PrintFile | null; zoom?: number } = {}): StudioAction | undefined {
+function catalogAction(studio: StudioCatalog, cart: ReturnType<typeof useStudioCart>, es: boolean, photos: (string | null)[], studioOptions: Record<string, string>, extra: { selection?: Partial<CatalogSelection>; hint?: string; printFile?: PrintFile | null; placementAt?: (index: number) => PlacedSlot; zoom?: number } = {}): StudioAction | undefined {
   if (!studio.selected) return undefined;
   // Only the required slots count (a calendar's optional cover, photos[12], is not one of its 12 months).
   const missingPhotos = Math.max(0, studio.photoCount - photos.slice(0, studio.photoCount).filter(Boolean).length);
@@ -373,7 +380,7 @@ function catalogAction(studio: StudioCatalog, cart: ReturnType<typeof useStudioC
     // only after the customer confirms.
     photos,
     printFile: extra.printFile !== undefined ? extra.printFile : studio.printFile,
-    printFileAt: extra.printFileAt,
+    placementAt: extra.placementAt,
     zoom: extra.zoom,
     // Every option the order will carry (the studio's own, e.g. the mug colour, and the admin's), as
     // toSelection sends them: the size and quality checks must see the same product the server makes.
@@ -430,13 +437,14 @@ function StudioShell({
   const target = givenAction && !givenAction.printFile && studio.selected
     ? studioPhotoTarget({ kind: studio.selected.kind, provider: podProviderFor(studio.selected.kind, studio.selected.metadata?.provider), productName: studio.selected.name, variantName: studio.variant?.name ?? null, podSku: null, options: givenAction.options, photoCount: Math.max(1, studio.photoCount), cardSize: null, cardSku: null })
     : null;
-  const check = givenAction ? photoCheck(givenAction.photos, photoSizes, givenAction.printFile || target, givenAction.zoom, givenAction.printFileAt) : null;
+  const check = givenAction ? photoCheck(givenAction.photos, photoSizes, givenAction.printFile || target, givenAction.zoom, givenAction.placementAt) : null;
   // A size/option combination the print shop cannot make cannot be added (the server refuses it as well).
   const unavailable = givenAction && studio.selected ? unavailableCombination({ kind: studio.selected.kind, provider: podProviderFor(studio.selected.kind, studio.selected.metadata?.provider), productName: studio.selected.name, variantName: studio.variant?.name ?? null, podSku: null, options: givenAction.options, photoCount: Math.max(1, studio.photoCount), cardSize: null, cardSku: null }) : null;
   const unavailableHint = !unavailable ? null : unavailable.reason === "orientation"
     ? (es ? `Este tamaño solo está disponible en ${unavailable.available.toLowerCase()}. Cambia la orientación o elige otro tamaño.` : `Este tamanho só está disponível na ${unavailable.available === "Vertical" ? "vertical" : "horizontal"}. Muda a orientação ou escolhe outro tamanho.`)
     : (es ? "Este tamaño no está disponible ahora mismo. Elige otro tamaño." : "Este tamanho não está disponível neste momento. Escolhe outro tamanho.");
-  const zoomed = Boolean(givenAction?.zoom && givenAction.zoom > 1);
+  const checkedSlot = check && givenAction?.placementAt?.(check.index);
+  const zoomed = checkedSlot ? viewZoom(check.size, checkedSlot.frame, checkedSlot.placement) > 1 : Boolean(givenAction?.zoom && givenAction.zoom > 1);
   const whichPhoto = (index: number) => (studio.selected?.kind === "CALENDAR" ? (index === CALENDAR_COVER_INDEX ? (es ? "La foto de la portada" : "A foto da capa") : (es ? `La foto de ${MONTHS.es[index]}` : `A foto de ${MONTHS.pt[index]}`)) : givenAction && givenAction.photos.length > 1 ? (es ? `La foto ${index + 1}` : `A foto ${index + 1}`) : (es ? "Tu foto" : "A tua foto"));
   // A small photo never stops the order: the print file is always made at the exact size the print shop
   // needs (lib/pod/fulfillment.ts). The customer is only told it may print less sharp, and the order is
@@ -448,7 +456,7 @@ function StudioShell({
   const qualityConfirm = check && !givenAction?.hint && !unavailableHint ? <p role="status" className={`mb-4 rounded-2xl border p-3.5 text-xs leading-5 ${check.level === "too_small" ? "border-[#f3c6c2] bg-[#fff0e8] text-[#a23a49]" : "border-[#f1d9a8] bg-[#fff8ea] text-[#6b4a00]"}`}>
     <b>{es ? `${whichPhoto(check.index)} tiene poca resolución (${check.size.width} × ${check.size.height} px)` : `${whichPhoto(check.index)} tem pouca resolução (${check.size.width} × ${check.size.height} px)`}{check.level === "too_small" ? (es ? " y puede imprimirse pixelada." : " e pode ficar pixelizada.") : (es ? ": se imprimirá algo menos nítida que en la vista previa." : ": ficará um pouco menos nítida do que na pré-visualização.")}</b> {es ? `Puedes continuar igualmente. Para el mejor resultado, sube una foto de al menos ${check.minimum.width} × ${check.minimum.height} px${zoomed ? " o reduce el zoom" : ""}.` : `Podes continuar na mesma. Para o melhor resultado, carrega uma foto de pelo menos ${check.minimum.width} × ${check.minimum.height} px${zoomed ? " ou reduz o zoom" : ""}.`}
   </p> : null;
-  return <><SiteHeader /><main className="bg-[#fffaf5] py-12 md:py-20"><div className="container">{pack && <div role="status" data-testid="pack-banner" className="mb-8 flex flex-col gap-2 rounded-2xl border border-[#f1d9a8] bg-[#fff8ea] px-5 py-4 text-sm text-[#6b4a00] sm:flex-row sm:items-center sm:justify-between"><span><b>{es ? "Pack" : "Pack"} «{pack.bundle.name}»</b> · {es ? `producto ${pack.step} de ${pack.total}: personaliza ` : `produto ${pack.step} de ${pack.total}: personaliza `}<b>{pack.item.name}</b>{pack.item.variantName ? ` (${pack.item.variantName})` : ""}{pack.item.quantity > 1 ? ` × ${pack.item.quantity}` : ""}</span><Link href={`/bundles/${pack.bundle.slug}?instance=${encodeURIComponent(pack.instance)}`} className="shrink-0 font-black underline underline-offset-4">{es ? "Volver al pack" : "Voltar ao pack"}</Link></div>}<PageIntro eyebrow={eyebrow} title={title} body={body} detail={detail} /> 
+  return <><SiteHeader /><main className="bg-[#fffaf5] py-12 md:py-20"><div className="container">{pack && <PackBanner pack={pack} es={es} />}<PageIntro eyebrow={eyebrow} title={title} body={body} detail={detail} /> 
     {internalLinks && (
   <div className="mt-4 text-center text-sm leading-6 text-[#68718a]">
     {internalLinks}
@@ -471,8 +479,9 @@ function useCatalogEdit(editing: ProductSelection | undefined, studio: StudioCat
 }
 
 // One photo slot per required photo, with a picker for the slot being edited.
+// whole: the thumbnails show the whole photo instead of its middle.
 // order: the slots in display order (default 0 … count − 1); optional: slots that need no photo (not counted).
-function PhotoSlots({ photos, count, required = false, active, onActive, onPhoto, es, slotLabel, sample, aspect = "aspect-square", printFile = null, order, optional }: { photos: (string | null)[]; count: number; required?: boolean; active: number; onActive: (index: number) => void; onPhoto: (value: string) => void; es: boolean; slotLabel: (index: number) => string; sample?: (index: number) => string; aspect?: string; printFile?: (PrintFile & { dpi?: number | null; fit?: "contain" }) | null; order?: number[]; optional?: (index: number) => boolean }) {
+function PhotoSlots({ photos, count, required = false, active, onActive, onPhoto, es, slotLabel, sample, aspect = "aspect-square", printFile = null, order, optional, whole = false }: { photos: (string | null)[]; count: number; required?: boolean; active: number; onActive: (index: number) => void; onPhoto: (value: string) => void; es: boolean; slotLabel: (index: number) => string; sample?: (index: number) => string; aspect?: string; printFile?: (PrintFile & { dpi?: number | null; fit?: "contain" }) | null; order?: number[]; optional?: (index: number) => boolean; whole?: boolean }) {
   const slots = order || Array.from({ length: count }, (_, index) => index);
   const counted = slots.filter((index) => !optional?.(index));
   const filled = counted.filter((index) => photos[index]).length;
@@ -482,7 +491,7 @@ function PhotoSlots({ photos, count, required = false, active, onActive, onPhoto
     {slots.length > 1 && <div className="mt-3 grid grid-cols-4 gap-2 sm:grid-cols-6">
       {slots.map((index) => <button key={index} type="button" onClick={() => onActive(index)} aria-pressed={active === index} aria-label={slotLabel(index)} className={`focus-ring relative overflow-hidden rounded-lg border-2 bg-[#f4eee9] ${aspect} ${active === index ? "border-[#ee5264]" : required && !optional?.(index) && !photos[index] ? "border-dashed border-[#e7a59c]" : "border-transparent"}`}>
         {/* eslint-disable-next-line @next/next/no-img-element */}
-        {(photos[index] || sample) && <img src={photos[index] || sample?.(index)} alt="" className={`h-full w-full object-cover ${photos[index] ? "" : "opacity-40"}`} />}
+        {(photos[index] || sample) && <img src={photos[index] || sample?.(index)} alt="" className={`h-full w-full ${whole ? "object-contain" : "object-cover"} ${photos[index] ? "" : "opacity-40"}`} />}
         <span className={`absolute inset-x-0 bottom-0 py-0.5 text-center text-[8px] font-black text-white ${optional?.(index) ? "bg-[#ee5264]/90" : "bg-[#182443]/75"}`}>{slotLabel(index)}</span>
       </button>)}
     </div>}
@@ -506,7 +515,14 @@ export function CalendarStudio() {
   // saved in that order so January stays at index 0 for every calendar. The editor starts on the cover.
   const [photos, setPhotos] = useState<(string | null)[]>(Array(MAX_SELECTION_PHOTOS).fill(null));
   const [slot, setSlot] = useState(CALENDAR_COVER_INDEX);
-  useCatalogEdit(cart.editing, studio, useCallback((selection: CatalogSelection) => setPhotos(Array.from({ length: MAX_SELECTION_PHOTOS }, (_, index) => selection.photos[index] || null)), []));
+  // Position and zoom of each photo in its frame, in the same order. The print file uses the same placement.
+  const [placements, setPlacements] = useState<PhotoPlacement[]>(() => Array(MAX_SELECTION_PHOTOS).fill(DEFAULT_PLACEMENT));
+  const place = (index: number, placement: PhotoPlacement) => setPlacements((current) => current.map((item, position) => (position === index ? placement : item)));
+  useCatalogEdit(cart.editing, studio, useCallback((selection: CatalogSelection) => {
+    setPhotos(Array.from({ length: MAX_SELECTION_PHOTOS }, (_, index) => selection.photos[index] || null));
+    setPlacements(Array.from({ length: MAX_SELECTION_PHOTOS }, (_, index) => normalizePlacement(selection.photoFrames?.[index])));
+  }, []));
+  const sizes = usePhotoSizes(photos);
   const monthNames = es ? MONTHS.es : MONTHS.pt;
   const coverLabel = es ? "Portada" : "Capa";
   const onCover = slot === CALENDAR_COVER_INDEX;
@@ -522,30 +538,49 @@ export function CalendarStudio() {
   const coverGuide = studio.guide("cover");
   const monthGuide = studio.guide("month");
   const printFileAt = (index: number) => studio.printFile ?? (index === CALENDAR_COVER_INDEX ? coverGuide : monthGuide);
-  const coverAspect = coverGuide ? coverGuide.width / coverGuide.height : 0.94;
+  // The frames themselves always have the shape the calendar PDF gives them (the fallbacks are its A4 shapes).
+  const coverFrame = { width: coverGuide?.width ?? 2183, height: coverGuide?.height ?? 2315 };
+  const monthFrame = { width: monthGuide?.width ?? 2183, height: monthGuide?.height ?? 1323 };
+  const placementAt = (index: number) => ({ frame: index === CALENDAR_COVER_INDEX ? coverFrame : monthFrame, placement: placements[index] });
+  const photoFrames = photos.map((photo, index) => (photo ? { ...placements[index], photo: sizes[photo] ?? null, frame: placementAt(index).frame } : null));
   const coverPhoto = photos[CALENDAR_COVER_INDEX];
   const order = [CALENDAR_COVER_INDEX, ...Array.from({ length: CALENDAR_PHOTOS }, (_, index) => index)];
+  const slotFile = printFileAt(slot);
   const controls = <div className="mt-6 space-y-6">
-    <PhotoSlots photos={photos} count={CALENDAR_PHOTOS} required order={order} optional={(index) => index === CALENDAR_COVER_INDEX} active={slot} onActive={setSlot} onPhoto={(value) => setPhotos((current) => current.map((photo, index) => (index === slot ? value : photo)))} es={es} slotLabel={(index) => (index === CALENDAR_COVER_INDEX ? coverLabel : monthNames[index].slice(0, 3))} aspect="aspect-[4/3]" printFile={printFileAt(slot)} />
+    <PhotoSlots photos={photos} count={CALENDAR_PHOTOS} required order={order} optional={(index) => index === CALENDAR_COVER_INDEX} active={slot} onActive={setSlot} onPhoto={(value) => { setPhotos((current) => current.map((photo, index) => (index === slot ? value : photo))); place(slot, DEFAULT_PLACEMENT); }} es={es} slotLabel={(index) => (index === CALENDAR_COVER_INDEX ? coverLabel : monthNames[index].slice(0, 3))} aspect="aspect-[4/3]" whole printFile={slotFile ? { ...slotFile, fit: "contain" } : null} />
     <p className="text-[11px] leading-5 text-[#9297a4]">{es ? "Empieza por la portada (opcional: si no subes una, usaremos la foto de enero) y después elige cada mes y sube su fotografía." : "Começa pela capa (opcional: se não carregares uma, usamos a foto de janeiro) e depois escolhe cada mês e carrega a fotografia."}</p>
   </div>;
   const binding = <div className="flex h-5 items-center justify-center gap-3 bg-[#182443]">{Array.from({ length: 13 }).map((_, index) => <span key={index} className="h-2.5 w-1 rounded-full bg-white/70" />)}</div>;
+  // What a page shows: the customer's photo in its frame (movable), January's whole photo on a cover without its
+  // own, or the product picture before there is a photo.
+  const framed = (index: number, alt: string) => {
+    const own = photos[index];
+    const shown = own || (index === CALENDAR_COVER_INDEX ? photos[0] : null);
+    const { frame, placement } = placementAt(index);
+    if (!shown) return <div style={{ aspectRatio: `${frame.width} / ${frame.height}` }} className="w-full overflow-hidden">
+      {/* eslint-disable-next-line @next/next/no-img-element */}
+      <img src={studio.image || "/images/calendar-product.png"} alt={alt} className="h-full w-full object-cover opacity-50" />
+    </div>;
+    return <CalendarPhotoFrame key={index} src={shown} photo={sizes[shown] ?? null} frame={frame} placement={own ? placement : DEFAULT_PLACEMENT} onChange={own ? (next) => place(index, next) : undefined} alt={alt} help={es ? "Arrastra la foto para colocarla. Con el teclado: flechas para moverla, + y − para el zoom." : "Arrasta a foto para a colocares. Com o teclado: setas para a mover, + e − para o zoom."} />;
+  };
   const page = onCover
     ? <div className={`mx-auto overflow-hidden rounded-[16px] bg-white shadow-2xl shadow-[#8a564c]/15 transition-all ${shape}`}>{binding}
       <div className="p-4 sm:p-6">
-        {/* eslint-disable-next-line @next/next/no-img-element */}
-        <img src={coverPhoto || photos[0] || studio.image || "/images/calendar-product.png"} alt={es ? "Vista previa de la portada" : "Pré-visualização da capa"} style={{ aspectRatio: String(coverAspect) }} className={`w-full object-cover ${coverPhoto ? "" : "opacity-50"}`} />
+        {framed(CALENDAR_COVER_INDEX, es ? "Vista previa de la portada" : "Pré-visualização da capa")}
         <p className="serif mt-4 text-center text-4xl font-bold text-[#182443] sm:text-5xl">{year}</p>
         <p className="mt-1 text-center text-[10px] font-black uppercase tracking-[.2em] text-[#ee5264]">{es ? "Calendario" : "Calendário"}</p>
         {!coverPhoto && <p className="mt-3 text-center text-[11px] font-bold text-[#9297a4]">{photos[0] ? (es ? "Sin portada propia: se usará la foto de enero." : "Sem capa própria: será usada a foto de janeiro.") : (es ? "Sube la foto de la portada." : "Carrega a foto da capa.")}</p>}
       </div></div>
     : <div className={`mx-auto overflow-hidden rounded-[16px] bg-white shadow-2xl shadow-[#8a564c]/15 transition-all ${shape}`}>{binding}
-      {/* eslint-disable-next-line @next/next/no-img-element */}
-      <img src={photos[month] || studio.image || "/images/calendar-product.png"} alt={es ? `Vista previa de ${monthNames[month]}` : `Pré-visualização de ${monthNames[month]}`} className={`aspect-[1.65/1] w-full object-cover ${photos[month] ? "" : "opacity-50"}`} />
-      <div className="p-4 sm:p-6"><div className="flex items-end justify-between border-b border-[#182443] pb-3"><h3 className="serif text-2xl font-bold uppercase sm:text-3xl">{monthNames[month]}</h3><span className="text-[10px] font-black">{year}</span></div><div className="mt-3 grid grid-cols-7 gap-px bg-[#eadfd8]">{Array.from({ length: 42 }).map((_, index) => { const day = index - offset + 1; return <span key={index} className="flex aspect-square items-start justify-end bg-white p-1 text-[7px] text-[#59627b]">{day >= 1 && day <= days ? day : ""}</span>; })}</div></div></div>;
-  const preview = <div className="mx-auto max-w-[560px]">{page}
+      {/* White margins around the photo, as on the printed page. */}
+      <div className="p-4 sm:p-6">{framed(month, es ? `Vista previa de ${monthNames[month]}` : `Pré-visualização de ${monthNames[month]}`)}<div className="mt-4 flex items-end justify-between border-b border-[#182443] pb-3"><h3 className="serif text-2xl font-bold uppercase sm:text-3xl">{monthNames[month]}</h3><span className="text-[10px] font-black">{year}</span></div><div className="mt-3 grid grid-cols-7 gap-px bg-[#eadfd8]">{Array.from({ length: 42 }).map((_, index) => { const day = index - offset + 1; return <span key={index} className="flex aspect-square items-start justify-end bg-white p-1 text-[7px] text-[#59627b]">{day >= 1 && day <= days ? day : ""}</span>; })}</div></div></div>;
+  const slotPhoto = photos[slot];
+  const slotSize = slotPhoto ? sizes[slotPhoto] : null;
+  const preview = <div className="mx-auto max-w-[560px]">
+    {slotSize && <CalendarPhotoControls photo={slotSize} {...placementAt(slot)} onChange={(next) => place(slot, next)} es={es} />}
+    {page}
     <div className="mt-4 flex flex-wrap justify-center gap-1.5">{order.map((index) => { const name = index === CALENDAR_COVER_INDEX ? coverLabel : monthNames[index].slice(0, 3); return <button key={index} type="button" onClick={() => setSlot(index)} aria-pressed={slot === index} className={`rounded-full px-2.5 py-1 text-[9px] font-black uppercase ${slot === index ? "bg-[#182443] text-white" : photos[index] ? "bg-[#e8f5ed] text-[#24714b]" : "bg-white text-[#9297a4]"}`}>{name}{photos[index] ? " ✓" : ""}</button>; })}</div></div>;
-  return <StudioShell eyebrow={es ? "CALENDARIOS PERSONALIZADOS" : "CALENDÁRIOS PERSONALIZADOS"} title={es ? "Un año lleno de los tuyos" : "Um ano cheio dos teus"} body={es ? "Haz tu propio calendario: elige el tamaño, añade una portada y una fotografía para cada mes del año." : "Escolhe o tamanho, adiciona uma capa e uma fotografia para cada mês do ano."} detail={es ? "Crea un calendario familiar personalizado con una fotografía para cada mes y una portada a tu elección, en tamaño A4 o A3." : undefined} controls={controls} preview={preview} es={es} studio={studio} catalogTitle={es ? "Calendarios disponibles" : "Calendários disponíveis"} action={catalogAction(studio, cart, es, photos, {}, { printFileAt })} 
+  return <StudioShell eyebrow={es ? "CALENDARIOS PERSONALIZADOS" : "CALENDÁRIOS PERSONALIZADOS"} title={es ? "Un año lleno de los tuyos" : "Um ano cheio dos teus"} body={es ? "Haz tu propio calendario: elige el tamaño, añade una portada y una fotografía para cada mes del año." : "Escolhe o tamanho, adiciona uma capa e uma fotografia para cada mês do ano."} detail={es ? "Crea un calendario familiar personalizado con una fotografía para cada mes y una portada a tu elección, en tamaño A4 o A3." : undefined} controls={controls} preview={preview} es={es} studio={studio} catalogTitle={es ? "Calendarios disponibles" : "Calendários disponíveis"} action={catalogAction(studio, cart, es, photos, {}, { placementAt, selection: { photoFrames } })} 
    
 internalLinks={
   <p>

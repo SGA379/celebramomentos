@@ -138,6 +138,34 @@ describe("Gelato", () => {
     expect(await gelatoAdapter(impl).findByReference("CM-1-ABC-PRD", "draft")).toMatchObject({ providerOrderId: "g1" });
   });
 
+  // Gelato accepts several orders with one reference, e.g. a replacement made by hand in its dashboard.
+  it("takes the order that is still going when several share a reference, and never a draft in live mode", async () => {
+    const order = (id: string, fulfillmentStatus: string, extra: object = {}) => ({ id, orderReferenceId: "CM-1-GEL", orderType: "order", fulfillmentStatus, ...extra });
+    const search = (...orders: object[]) => { const fake = fakeFetch([{ status: 200, body: { orders } }]); return { adapter: gelatoAdapter(fake.impl), calls: fake.calls }; };
+    const dead = [order("cancelled", "canceled"), order("failed", "failed", { financialStatus: "canceled" })];
+    const several = search(...dead, order("real", "in_production"));
+    expect(await several.adapter.findByReference("CM-1-GEL", "live")).toMatchObject({ providerOrderId: "real", status: "IN_PRODUCTION" });
+    expect(several.calls[0].url).toBe("https://order.gelatoapis.com/v4/orders:search");
+    // Only dead orders: the first is returned, so it is seen as failed or cancelled instead of being sent again.
+    expect(await search(...dead).adapter.findByReference("CM-1-GEL", "live")).toMatchObject({ providerOrderId: "cancelled", status: "CANCELLED" });
+    const draft = order("draft", "draft", { orderType: "draft" });
+    expect(await search(draft).adapter.findByReference("CM-1-GEL", "live")).toBeNull();
+    expect(await search(draft).adapter.findByReference("CM-1-GEL", "draft")).toMatchObject({ providerOrderId: "draft" });
+  });
+
+  it("lists every order Gelato may still produce for a reference, drafts included", async () => {
+    const { impl, calls } = fakeFetch([{ status: 200, body: { orders: [
+      { id: "cancelled", orderReferenceId: "CM-1-GEL", fulfillmentStatus: "canceled" },
+      { id: "refused", orderReferenceId: "CM-1-GEL", fulfillmentStatus: "failed", financialStatus: "canceled" },
+      { id: "still-charged", orderReferenceId: "CM-1-GEL", fulfillmentStatus: "failed", financialStatus: "paid" },
+      { id: "draft", orderReferenceId: "CM-1-GEL-R2", orderType: "draft", fulfillmentStatus: "draft" },
+      { id: "someone-else", orderReferenceId: "CM-2-GEL", fulfillmentStatus: "created" },
+    ] } }]);
+    const open = await gelatoAdapter(impl).openOrders!(["CM-1-GEL", "CM-1-GEL-R2"], "live");
+    expect(open.map((order) => order.providerOrderId)).toEqual(["still-charged", "draft"]);
+    expect(bodyOf(calls[0])).toMatchObject({ orderReferenceIds: ["CM-1-GEL", "CM-1-GEL-R2"] });
+  });
+
   it("maps fulfilment statuses and tracking", () => {
     expect(parseGelatoOrder({ id: "g", fulfillmentStatus: "in_production" }).status).toBe("IN_PRODUCTION");
     expect(parseGelatoOrder({ id: "g", fulfillmentStatus: "shipped", items: [{ fulfillments: [{ trackingCode: "T1", trackingUrl: "https://t/1", shipmentMethodName: "DHL" }] }] })).toMatchObject({ status: "SHIPPED", trackingNumber: "T1", carrier: "DHL" });

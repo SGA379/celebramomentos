@@ -41,6 +41,8 @@ const { db, adapter } = vi.hoisted(() => {
       updateMany: vi.fn(async ({ where, data }: Row) => {
         const row = state.fulfillments.get(where.id);
         if (!row || (where.status?.in && !where.status.in.includes(row.status)) || (where.mode && where.mode !== row.mode)) return { count: 0 };
+        if (typeof where.status === "string" && where.status !== row.status) return { count: 0 };
+        if ("providerOrderId" in where && (row.providerOrderId ?? null) !== where.providerOrderId) return { count: 0 };
         apply(row, data);
         return { count: 1 };
       }),
@@ -55,7 +57,7 @@ const { db, adapter } = vi.hoisted(() => {
 vi.mock("@/lib/server/prisma", () => ({ prisma: db.prisma }));
 vi.mock("@/lib/pod/providers", () => ({ podAdapter: () => adapter }));
 
-import { cancelFulfillment, confirmDraft, orderPaymentState, prepareFulfillments, resendFulfillment, runPodMaintenance, submitFulfillment, unpreparedOrdersWhere } from "@/lib/pod/fulfillment";
+import { cancelFulfillment, confirmDraft, orderPaymentState, prepareFulfillments, resendFulfillment, runPodMaintenance, strandedInTest, submitFulfillment, takeOverFulfillment, unpreparedOrdersWhere } from "@/lib/pod/fulfillment";
 import { paymentEnvironmentFor, paypalEnvironment, recordedPaymentEnvironment, stripeEnvironment } from "@/lib/server/payment-environment";
 
 type Environment = "live" | "test" | null;
@@ -172,6 +174,83 @@ describe("a test order never reaches a live account", () => {
     expect(await resendFulfillment("f1")).toMatchObject({ ok: false, message: expect.stringContaining("test (draft) print order") });
     expect(adapter.fetchStatus).not.toHaveBeenCalled();
     expect(adapter.submit).not.toHaveBeenCalled();
+  });
+});
+
+// A customer paid live, but a test environment (a second deployment or a computer with draft settings, on the
+// same database) made or sent the print order: the live site could neither send nor resend it.
+describe("the live site takes over a print order held by a test environment", () => {
+  const dead = { providerOrderId: "g-1", providerStatus: "failed", status: "FAILED" as const, raw: { financialStatus: "canceled" } };
+  beforeEach(() => adapter.fetchStatus.mockReset());
+
+  it("once the old order is dead at the shop; nothing is sent, and it can then be resent", async () => {
+    production();
+    seed({ paidIn: "live", mode: "draft", status: "FAILED", providerOrderId: "g-1" });
+    expect(await resendFulfillment("f1")).toMatchObject({ ok: false, message: expect.stringContaining("test (draft) print order") });
+    adapter.fetchStatus.mockResolvedValueOnce(dead);
+    expect(await takeOverFulfillment("f1")).toMatchObject({ ok: true, status: "FAILED" });
+    expect(adapter.submit).not.toHaveBeenCalled();
+    expect(adapter.cancel).not.toHaveBeenCalled();
+    // Still failed, still pointing at the old order, and the cron has nothing to retry.
+    expect(db.state.fulfillments.get("f1")).toMatchObject({ mode: "live", status: "FAILED", providerOrderId: "g-1", nextAttemptAt: null });
+    expect(JSON.stringify(db.state.fulfillments.get("f1")!.tracking)).toContain("Taken over by the live site");
+    await runPodMaintenance();
+    expect(adapter.submit).not.toHaveBeenCalled();
+    // A second click changes nothing more.
+    expect(await takeOverFulfillment("f1")).toMatchObject({ ok: false, message: expect.stringContaining("already a live") });
+  });
+
+  it("one that was never really sent is looked up at the shop before the first send", async () => {
+    production();
+    for (const [status, providerOrderId] of [["READY", null], ["SUBMITTED", "dryrun_CM-1-GEL"]] as const) {
+      seed({ paidIn: "live", mode: "draft", status, providerOrderId });
+      expect(await takeOverFulfillment("f1")).toMatchObject({ ok: true });
+      expect(adapter.fetchStatus).not.toHaveBeenCalled();
+      expect(db.state.fulfillments.get("f1")).toMatchObject({ mode: "live", status: "FAILED", providerOrderId: null });
+      adapter.findByReference.mockClear();
+      expect(await submitFulfillment("f1")).toMatchObject({ ok: true });
+      expect(adapter.findByReference).toHaveBeenCalledWith("CM-1-GEL", "live");
+    }
+    expect(adapter.submit).toHaveBeenCalledTimes(2);
+  });
+
+  it("is refused while the old order may still be produced, or cannot be checked", async () => {
+    production();
+    for (const answer of [{ providerOrderId: "g-1", providerStatus: "draft", status: "SUBMITTED" }, { ...dead, raw: { financialStatus: "paid" } }, null]) {
+      seed({ paidIn: "live", mode: "draft", status: "FAILED", providerOrderId: "g-1" });
+      adapter.fetchStatus.mockResolvedValueOnce(answer);
+      expect(await takeOverFulfillment("f1")).toMatchObject({ ok: false, message: expect.stringContaining("nothing was changed") });
+      expect(db.state.fulfillments.get("f1")).toMatchObject({ mode: "draft", status: "FAILED" });
+    }
+    adapter.fetchStatus.mockRejectedValueOnce(new Error("timeout"));
+    expect(await takeOverFulfillment("f1")).toMatchObject({ ok: false, message: expect.stringContaining("could not be checked") });
+    expect(db.state.fulfillments.get("f1")).toMatchObject({ mode: "draft" });
+  });
+
+  it("is never done for a test payment, for an unrecorded one, or from a test environment", async () => {
+    production();
+    for (const paidIn of ["test", null] as Environment[]) {
+      seed({ paidIn, mode: "draft", status: "FAILED", providerOrderId: "g-1" });
+      expect(await takeOverFulfillment("f1")).toMatchObject({ ok: false, message: expect.stringContaining("recorded as live") });
+    }
+    local();
+    seed({ paidIn: "live", mode: "draft", status: "FAILED", providerOrderId: "g-1" });
+    expect(await takeOverFulfillment("f1")).toMatchObject({ ok: false, message: expect.stringContaining("Only the live site") });
+    expect(db.state.fulfillments.get("f1")).toMatchObject({ mode: "draft" });
+    expect(adapter.fetchStatus).not.toHaveBeenCalled();
+  });
+
+  it("is offered only for a print order that is really stuck", () => {
+    const row = { mode: "draft", status: "FAILED" as const, providerOrderId: "g-1", shippedAt: null };
+    production();
+    expect(strandedInTest(row, "verified")).toBe(true);
+    expect(strandedInTest(row, "other")).toBe(false);
+    expect(strandedInTest({ ...row, mode: "live" }, "verified")).toBe(false);
+    expect(strandedInTest({ ...row, status: "SUBMITTED" }, "verified")).toBe(false);
+    expect(strandedInTest({ ...row, status: "CANCELLED" }, "verified")).toBe(false);
+    expect(strandedInTest({ ...row, shippedAt: new Date() }, "verified")).toBe(false);
+    local();
+    expect(strandedInTest(row, "verified")).toBe(false);
   });
 });
 

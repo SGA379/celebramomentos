@@ -4,7 +4,7 @@ import { NextRequest } from "next/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 type Variant = { id: string; name: string; priceCents: number; active: boolean };
-type Product = { id: string; name: string; kind: string; active: boolean; basePriceCents: number; variants: Variant[]; imageUrl?: string };
+type Product = { id: string; name: string; kind: string; active: boolean; basePriceCents: number; variants: Variant[]; imageUrl?: string; metadata?: Record<string, unknown> };
 
 const state = vi.hoisted(() => ({
   products: [] as any[],
@@ -12,6 +12,9 @@ const state = vi.hoisted(() => ({
   audit: [] as any[],
   revalidated: [] as string[],
   role: "ADMIN" as string | null,
+  // Card templates that are switched on, and the stored card size prices.
+  templates: [] as string[],
+  sizePrices: null as null | Record<string, number>,
   inPack: null as null | { bundle: { name: string } },
   counter: 0,
 }));
@@ -30,7 +33,7 @@ vi.mock("@/lib/server/prisma", () => {
       const product = state.products.find((candidate: any) => candidate.id === item.productId);
       return {
         ...item,
-        product: { id: product.id, name: product.name, kind: product.kind, active: product.active, basePriceCents: product.basePriceCents, images: product.imageUrl ? [{ alt: product.name, asset: { url: product.imageUrl } }] : [], variants: product.variants.filter((variant: any) => variant.active).map((variant: any) => ({ id: variant.id })) },
+        product: { id: product.id, name: product.name, kind: product.kind, active: product.active, basePriceCents: product.basePriceCents, metadata: product.metadata ?? null, images: product.imageUrl ? [{ alt: product.name, asset: { url: product.imageUrl } }] : [], variants: product.variants.filter((variant: any) => variant.active).map((variant: any) => ({ id: variant.id })) },
         variant: item.variantId ? product.variants.find((variant: any) => variant.id === item.variantId) ?? null : null,
       };
     }),
@@ -70,6 +73,8 @@ vi.mock("@/lib/server/prisma", () => {
       delete: async () => ({}),
     },
     productImage: { deleteMany: async () => ({}) },
+    postcardTemplate: { findMany: async ({ where }: any) => where.slug.in.filter((slug: string) => state.templates.includes(slug)).map((slug: string) => ({ slug })) },
+    siteSetting: { findUnique: async () => (state.sizePrices ? { value: JSON.stringify(state.sizePrices) } : null) },
     auditLog: { create: async ({ data }: any) => { state.audit.push(data); return data; } },
   };
   return { prisma: { ...db, $transaction: async (work: any) => (typeof work === "function" ? work(db) : Promise.all(work)) } };
@@ -95,7 +100,7 @@ const seed = () => {
     product({ id: ART, name: "Arte de pared pequeño", kind: "WALL_ART", variants: [{ id: ART_V, name: "20 x 25 cm", priceCents: 2500, active: true }] }),
     product({ id: MAG, name: "Imanes", kind: "MAGNET", basePriceCents: 800 }),
     product({ id: CAL, name: "Calendario", kind: "CALENDAR", variants: [{ id: CAL_V, name: "A4", priceCents: 2200, active: true }] }),
-    product({ id: CARD, name: "Tarjeta", kind: "POSTCARD", basePriceCents: 500 }),
+    product({ id: CARD, name: "Tarjeta", kind: "POSTCARD", basePriceCents: 500, metadata: { provider: "PRODIGI", templateSlug: "template-2" } }),
   ];
 };
 
@@ -108,7 +113,7 @@ const send = (route: (request: NextRequest, context: any) => Promise<Response>, 
 const create = (body: unknown) => send(adminCreate as never, "POST", body);
 const message = async (response: Response) => (await response.json()).error as string;
 
-beforeEach(() => { Object.assign(state, { bundles: [], audit: [], revalidated: [], role: "ADMIN", inPack: null, counter: 0 }); seed(); });
+beforeEach(() => { Object.assign(state, { bundles: [], audit: [], revalidated: [], role: "ADMIN", inPack: null, counter: 0, templates: ["template-3", "template-2", "template-magazine"], sizePrices: null }); seed(); });
 
 describe("creating a bundle", () => {
   it("saves the pack with its products, sizes and quantities and shows the regular price and the saving", async () => {
@@ -133,6 +138,31 @@ describe("creating a bundle", () => {
     expect((await response.json()).bundle.regularCents).toBe(1500 + 2500 + 2200);
   });
 
+  it("can include a card with its template, counted in the standard size, next to other products", async () => {
+    state.sizePrices = { "5x7": 100, A5: 250 };
+    const response = await create(payload({ name: "Taza y tarjeta", priceCents: 1800, status: "ACTIVE", items: [{ productId: CARD, variantId: null, quantity: 1 }, { productId: MUG, variantId: MUG_V, quantity: 1 }] }));
+    expect(response.status).toBe(201);
+    const { bundle } = await response.json();
+    expect(bundle).toMatchObject({ regularCents: 500 + 100 + 1500, savingsCents: 300, onSale: true });
+    // Customised in the card editor, opened on the template the card product stands for.
+    expect(bundle.items[0]).toMatchObject({ name: "Tarjeta", kind: "POSTCARD", path: "/customize", template: "template-2", unitPriceCents: 600, available: true });
+    expect(bundle.items[1]).toMatchObject({ path: "/mugs", template: null });
+    expect(await getPublicBundles()).toHaveLength(1);
+    // The card is counted in the same way when the price is checked.
+    expect((await create(payload({ priceCents: 2100, items: [{ productId: CARD, variantId: null, quantity: 1 }, { productId: MUG, variantId: MUG_V, quantity: 1 }] }))).status).toBe(400);
+  });
+
+  it("a card whose template is switched off cannot be put on sale in a pack, and takes a pack off sale", async () => {
+    const card = { priceCents: 1800, items: [{ productId: CARD, variantId: null, quantity: 1 }, { productId: MUG, variantId: MUG_V, quantity: 1 }] };
+    await create(payload({ ...card, status: "ACTIVE" }));
+    state.templates = ["template-3"];
+    const refused = await create(payload({ ...card, name: "Another", status: "ACTIVE" }));
+    expect(refused.status).toBe(400);
+    expect(await message(refused)).toMatch(/card template of “Tarjeta” is switched off/);
+    expect((await create(payload({ ...card, name: "Another", status: "DRAFT" }))).status).toBe(201);
+    expect(await getPublicBundles()).toHaveLength(0);
+  });
+
   it.each([
     ["a price that is not lower than the products", { priceCents: 5600 }, /lower than the regular price/],
     ["a price above the products", { priceCents: 9000 }, /lower than the regular price/],
@@ -142,7 +172,7 @@ describe("creating a bundle", () => {
     ["a size that is not the product's", { items: [{ productId: MUG, variantId: ART_V, quantity: 1 }] }, /Choose a size/],
     ["a size for a product that has none", { items: [{ productId: MAG, variantId: MUG_V, quantity: 1 }] }, /has no sizes/],
     ["a product that does not exist", { items: [{ productId: "cm0000000000000000000gone1", variantId: null, quantity: 1 }] }, /no longer exists/],
-    ["a card", { items: [{ productId: CARD, variantId: null, quantity: 1 }] }, /is a card/],
+    ["a size for a card (the customer picks it)", { items: [{ productId: CARD, variantId: MUG_V, quantity: 1 }] }, /the customer picks the card size/],
     ["the same product and size twice", { items: [{ productId: MUG, variantId: MUG_V, quantity: 1 }, { productId: MUG, variantId: MUG_V, quantity: 1 }] }, /listed twice/],
     ["an end date before the start", { startsAt: "2026-12-20T10:00:00.000Z", endsAt: "2026-12-10T10:00:00.000Z" }, /end date must be after/],
   ])("refuses %s", async (_label, patch, expected) => {

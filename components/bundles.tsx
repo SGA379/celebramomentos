@@ -45,13 +45,13 @@ export function BundleCard({ bundle }: { bundle: BundleView }) {
   </Link>;
 }
 
-// "Ofertas en pack" on the home page: only drawn when a pack is on sale.
+// "OFERTAS" on the home page, right under the shop's product categories: only drawn when a pack is on sale.
 export function BundlesSection({ bundles }: { bundles: BundleView[] }) {
   const es = useEs();
   if (!bundles.length) return null;
-  return <section id="bundles" className="bg-[#fffaf5] py-16 md:py-24"><div className="container">
+  return <section id="bundles" className="scroll-mt-28 bg-[#fffaf5] py-16 md:py-24"><div className="container">
     <div className="mx-auto max-w-[880px] text-center">
-      <p className="text-[10px] font-black uppercase tracking-[.2em] text-[#ee5264]">{es ? "OFERTAS EN PACK" : "OFERTAS EM PACK"}</p>
+      <p className="text-[10px] font-black uppercase tracking-[.2em] text-[#ee5264]">OFERTAS</p>
       <h2 className="serif mt-3 text-3xl font-bold tracking-[-.03em] text-[#182443] sm:text-4xl">{es ? "Combina y ahorra" : "Combina e poupa"}</h2>
       <p className="mx-auto mt-4 max-w-[580px] text-sm leading-6 text-[#737b90]">{es ? "Varios productos personalizados juntos, a un precio especial." : "Vários produtos personalizados juntos, a um preço especial."}</p>
     </div>
@@ -96,6 +96,7 @@ export function BundleBuilder({ bundle }: { bundle: BundleView }) {
   const studioHref = (item: BundleView["items"][number], editId?: string) => {
     const params = new URLSearchParams({ product: item.productId });
     if (item.variantId) params.set("variant", item.variantId);
+    if (item.template) params.set("template", item.template);
     params.set("bundle", bundle.id);
     params.set("component", item.id);
     params.set("instance", instance || "");

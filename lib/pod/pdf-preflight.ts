@@ -246,6 +246,9 @@ export type PreflightOptions = {
   // Text each page must contain, in page order (e.g. the month names): checks page order and that the text
   // decodes to what was meant (no wrong glyphs).
   pageText?: string[][];
+  // The photos each page must show, in page order, in mm from the trim's top-left corner: every photo is there,
+  // whole within its place, where it should be and not stretched.
+  pageImages?: { x: number; y: number; width: number; height: number }[][];
 };
 
 type Matrix = [number, number, number, number, number, number];
@@ -342,7 +345,7 @@ const stringCodes = (token: string, twoByte: boolean): number[] => {
 
 // text: the page's text runs decoded through ToUnicode ("" for a code without a mapping), one per line.
 // missingGlyphs: shown codes that are .notdef, beyond the font's glyphs, or a visible character without outline.
-type PageContent = { bounds: (Bounds & { kind: string })[]; images: { name: string; ppiX: number; ppiY: number; bounds: Bounds }[]; fontSizesPt: number[]; deviceRgb: boolean; spotColour: string | null; inlineImage: boolean; forms: number; text: string[]; missingGlyphs: string[]; unmappedText: number; undefinedSpaces: string[] };
+type PageContent = { bounds: (Bounds & { kind: string })[]; images: { name: string; widthPx: number; heightPx: number; ppiX: number; ppiY: number; bounds: Bounds }[]; brokenObjects: string[]; fontSizesPt: number[]; deviceRgb: boolean; spotColour: string | null; inlineImage: boolean; forms: number; text: string[]; missingGlyphs: string[]; unmappedText: number; undefinedSpaces: string[] };
 
 // Interprets a page's content: where each image, path and text run lands (user space, points), the
 // images' effective resolution and the text sizes, and the colour operators used.
@@ -356,7 +359,7 @@ function readPageContent(pdf: PDFDocument, pageIndex: number): PageContent {
   const objects = resources?.lookup(PDFName.of("XObject"));
   const spaces = resources?.lookup(PDFName.of("ColorSpace"));
   const metrics = new Map<string, FontMetrics>();
-  const result: PageContent = { bounds: [], images: [], fontSizesPt: [], deviceRgb: false, spotColour: null, inlineImage: false, forms: 0, text: [], missingGlyphs: [], unmappedText: 0, undefinedSpaces: [] };
+  const result: PageContent = { bounds: [], images: [], brokenObjects: [], fontSizesPt: [], deviceRgb: false, spotColour: null, inlineImage: false, forms: 0, text: [], missingGlyphs: [], unmappedText: 0, undefinedSpaces: [] };
   const stack: Matrix[] = [];
   let ctm: Matrix = IDENTITY;
   let tm: Matrix = IDENTITY;
@@ -421,14 +424,18 @@ function readPageContent(pdf: PDFDocument, pageIndex: number): PageContent {
       case "Do": {
         const name = operands[operands.length - 1].slice(1);
         const object = objects instanceof PDFDict ? objects.lookup(PDFName.of(name)) : null;
-        if (!(object instanceof PDFRawStream)) break;
+        // Drawn but not in the file: the page would print with a hole.
+        if (!(object instanceof PDFRawStream)) { result.brokenObjects.push(`${name} (missing)`); break; }
         if (String(object.dict.get(PDFName.of("Subtype"))) === "/Form") { result.forms += 1; break; }
-        const widthPx = (object.dict.get(PDFName.of("Width")) as PDFNumber).asNumber();
-        const heightPx = (object.dict.get(PDFName.of("Height")) as PDFNumber).asNumber();
+        const size = (key: string) => { const value = object.dict.lookup(PDFName.of(key)); return value instanceof PDFNumber ? value.asNumber() : 0; };
+        const widthPx = size("Width");
+        const heightPx = size("Height");
+        const broken = imageProblem(object, widthPx, heightPx);
+        if (broken) result.brokenObjects.push(`${name} (${broken})`);
         const bounds = boundsOf([transform(ctm, 0, 0), transform(ctm, 1, 0), transform(ctm, 0, 1), transform(ctm, 1, 1)]);
         const widthPt = Math.hypot(ctm[0], ctm[1]);
         const heightPt = Math.hypot(ctm[2], ctm[3]);
-        result.images.push({ name, ppiX: widthPx / (widthPt / 72), ppiY: heightPx / (heightPt / 72), bounds });
+        result.images.push({ name, widthPx, heightPx, ppiX: widthPx / (widthPt / 72), ppiY: heightPx / (heightPt / 72), bounds });
         result.bounds.push({ kind: "image", ...bounds });
         break;
       }
@@ -436,6 +443,47 @@ function readPageContent(pdf: PDFDocument, pageIndex: number): PageContent {
     operands.length = 0;
   }
   return result;
+}
+
+// A picture a print shop could not open: no size, no data, or a JPEG that is cut short or of another size.
+function imageProblem(image: PDFRawStream, width: number, height: number): string | null {
+  if (!(width > 0) || !(height > 0)) return "no size";
+  const bytes = image.contents;
+  if (!bytes.length) return "no data";
+  if (String(image.dict.get(PDFName.of("Filter"))) !== "/DCTDecode") return null;
+  if (bytes[0] !== 0xff || bytes[1] !== 0xd8 || bytes[bytes.length - 2] !== 0xff || bytes[bytes.length - 1] !== 0xd9) return "incomplete JPEG";
+  const frame = jpegFrame(bytes);
+  if (!frame) return "unreadable JPEG";
+  return frame.width === width && frame.height === height ? null : `the JPEG is ${frame.width} × ${frame.height} px, not ${width} × ${height} px`;
+}
+
+// Pixel size from a JPEG's frame header (SOF0–SOF15, except the DHT, JPG and DAC markers in that range).
+function jpegFrame(bytes: Uint8Array) {
+  let offset = 2;
+  while (offset + 9 <= bytes.length && bytes[offset] === 0xff) {
+    const marker = bytes[offset + 1];
+    if (marker >= 0xc0 && marker <= 0xcf && ![0xc4, 0xc8, 0xcc].includes(marker)) return { height: (bytes[offset + 5] << 8) | bytes[offset + 6], width: (bytes[offset + 7] << 8) | bytes[offset + 8] };
+    if (marker === 0xda) return null;
+    offset += 2 + ((bytes[offset + 2] << 8) | bytes[offset + 3]);
+  }
+  return null;
+}
+
+// The file without the bytes of its streams (photos, fonts, page contents): what is left are the PDF objects, so
+// looking for a name such as /JS finds the name and never the same three bytes inside a compressed photo.
+function withoutStreams(raw: string) {
+  const parts: string[] = [];
+  let at = 0;
+  for (;;) {
+    const start = raw.slice(at).search(/\bstream\r?\n/);
+    if (start < 0) break;
+    const end = raw.indexOf("endstream", at + start);
+    if (end < 0) break;
+    parts.push(raw.slice(at, at + start));
+    at = end + "endstream".length;
+  }
+  parts.push(raw.slice(at));
+  return parts.join("\n");
 }
 
 function pageBox(node: PDFDict, name: string) {
@@ -480,7 +528,7 @@ export async function preflightPdf(bytes: Uint8Array, options: PreflightOptions)
   const head = new TextDecoder("latin1").decode(bytes.subarray(0, 16));
   const version = head.match(/^%PDF-(\d)\.(\d)/);
   if (!version) { add("pdf", "The file is a PDF", "FAIL", "Calendar PDF does not start with a PDF header"); return { checks, outputIntentBytes: 0 }; }
-  const raw = new TextDecoder("latin1").decode(bytes);
+  const raw = withoutStreams(new TextDecoder("latin1").decode(bytes));
   if (/\/Encrypt\b/.test(raw)) { add("no-password", "No password protection or encryption", "FAIL", "Calendar PDF must not be encrypted"); return { checks, outputIntentBytes: 0 }; }
   let pdf: PDFDocument;
   try { pdf = await PDFDocument.load(bytes, { updateMetadata: false }); } catch (reason) { add("pdf", "The file is a readable PDF", "FAIL", `Calendar PDF cannot be read: ${reason instanceof Error ? reason.message : "unknown error"}`); return { checks, outputIntentBytes: 0 }; }
@@ -595,6 +643,28 @@ export async function preflightPdf(bytes: Uint8Array, options: PreflightOptions)
   const badDpi = placed.filter((image) => Math.min(image.ppiX, image.ppiY) < options.minDpi || Math.max(image.ppiX, image.ppiY) > options.maxDpi);
   const ppis = placed.flatMap((image) => [image.ppiX, image.ppiY]);
   add("image-resolution", `Images ${options.minDpi}–${options.maxDpi} dpi at actual print size`, badDpi.length ? "FAIL" : "PASS", badDpi.length ? `Calendar PDF page ${badDpi[0].page} has an image at ${fmt(badDpi[0].ppiX, 1)} × ${fmt(badDpi[0].ppiY, 1)} dpi${badDpi.length > 1 ? ` (+${badDpi.length - 1} more)` : ""}` : placed.length ? `${placed.length} placed images, ${fmt(Math.min(...ppis), 1)}–${fmt(Math.max(...ppis), 1)} dpi` : "No images");
+
+  const broken = contents.flatMap((content, index) => content.brokenObjects.map((object) => `page ${index + 1}: ${object}`));
+  add("images-intact", "Every image drawn is in the file and complete", broken.length ? "FAIL" : "PASS", broken.length ? `Calendar PDF has missing or broken images: ${broken.slice(0, 4).join("; ")}` : `${placed.length} placed images, all complete`);
+  if (options.pageImages) {
+    const wrong = options.pageImages.flatMap((expectedImages, index) => {
+      const page = pages[index];
+      const trim = page ? pageBox(page.node, "TrimBox") : null;
+      if (!trim) return [`page ${index + 1} cannot be checked`];
+      const found = contents[index].images;
+      if (found.length !== expectedImages.length) return [`page ${index + 1} has ${found.length} photos instead of ${expectedImages.length}`];
+      return expectedImages.flatMap((box, order) => {
+        const { bounds, ppiX, ppiY, widthPx, heightPx } = found[order];
+        const place = { x: mm(bounds.minX - trim.x), y: mm(trim.y + trim.height - bounds.maxY), width: mm(bounds.maxX - bounds.minX), height: mm(bounds.maxY - bounds.minY) };
+        if ((["x", "y", "width", "height"] as const).some((key) => !close(place[key], box[key], 0.05))) return [`page ${index + 1} photo is ${fmt(place.width, 1)} × ${fmt(place.height, 1)} mm at ${fmt(place.x, 1)}, ${fmt(place.y, 1)} instead of ${fmt(box.width, 1)} × ${fmt(box.height, 1)} mm at ${fmt(box.x, 1)}, ${fmt(box.y, 1)}`];
+        // Stretched: the two directions differ by more than 1% and by more than the rounding of one pixel.
+        const ratio = ppiX / ppiY;
+        return Math.abs(ratio - 1) > Math.max(0.01, 1.5 / Math.min(widthPx, heightPx)) ? [`page ${index + 1} photo is stretched (${fmt(ppiX, 1)} × ${fmt(ppiY, 1)} dpi)`] : [];
+      });
+    });
+    const count = options.pageImages.reduce((sum, images) => sum + images.length, 0);
+    add("image-placement", "Every photo on its page, placed as the customer saw it, not cut or stretched", wrong.length ? "FAIL" : "PASS", wrong.length ? `Calendar PDF photos: ${wrong.slice(0, 3).join("; ")}` : `${count} photos in their place`);
+  }
 
   const fontProblems: string[] = [];
   const fontsSeen = new Set<string>();

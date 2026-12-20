@@ -5,20 +5,20 @@ import { DELIVERY_METHOD } from "@/lib/data";
 import { getCustomerSession } from "@/lib/server/auth";
 import { shippingSurcharges, surchargeTotalCents } from "@/lib/shipping-surcharge";
 import { ensureCatalog, deliveryCents, resolveCartLine } from "@/lib/server/catalog";
-import { priceCartBundles } from "@/lib/server/bundles";
+import { packLine, priceCartBundles } from "@/lib/server/bundles";
 import { checkoutLineProvider } from "@/lib/server/checkout";
 import { DISCOUNT_MESSAGES, clientKey, discountAttemptsBlocked, evaluateDiscount, normalizeDiscountCode, publicVerdict, recordDiscountFailure } from "@/lib/server/discounts";
 import { CatalogError } from "@/lib/server/errors";
 import { handleApiError } from "@/lib/server/http";
 import { prisma } from "@/lib/server/prisma";
 import { cartLineSchema } from "@/lib/server/validation";
-import type { BundleRef } from "@/lib/bundles";
+import type { BundleLine } from "@/lib/bundles";
 import type { CartItem } from "@/lib/store";
 
 export const dynamic = "force-dynamic";
 
 // A line that was priced, with what the server needs to know about it besides what the page is shown.
-type PricedLine = { id: string; unitPriceCents: number; name?: string; detail?: string; internal: { provider: string | null; quantity: number; productId: string | null; variantId: string | null; bundle: BundleRef | null } };
+type PricedLine = { id: string; unitPriceCents: number; name?: string; detail?: string; internal: { provider: string | null; quantity: number; pack: BundleLine } };
 
 const bodySchema = z.object({
   items: z.array(z.unknown()).max(50),
@@ -49,7 +49,7 @@ export async function POST(request: Request) {
         return {
           id, unitPriceCents: resolved.unitPriceCents, name: described?.name ?? resolved.productName ?? undefined, detail: described?.detail,
           // Used below to work out delivery charges and packs; never sent back to the browser.
-          internal: { provider: checkoutLineProvider(resolved), quantity: parsed.data.quantity, productId: resolved.product?.productId ?? null, variantId: resolved.product?.variantId ?? null, bundle: parsed.data.bundle ?? null },
+          internal: { provider: checkoutLineProvider(resolved), quantity: parsed.data.quantity, pack: packLine({ id, quantity: parsed.data.quantity, bundle: parsed.data.bundle ?? null }, resolved) },
         };
       } catch (reason) {
         if (reason instanceof CatalogError) return { id, error: reason.message };
@@ -63,7 +63,7 @@ export async function POST(request: Request) {
     const publicLines = lines.map((line) => { const { internal, ...rest } = line as typeof line & { internal?: unknown }; void internal; return rest; });
     // Promotional packs: the saving of every pack whose products are all in the cart (lib/bundles.ts), the same
     // calculation as the order. The page shows these amounts; it never works out a saving itself.
-    const pricing = await priceCartBundles(priced.map((line) => ({ id: line.id, quantity: line.internal.quantity, productId: line.internal.productId, variantId: line.internal.variantId, unitPriceCents: line.unitPriceCents, bundle: line.internal.bundle })));
+    const pricing = await priceCartBundles(priced.map((line) => line.internal.pack));
     const bundles = pricing.groups.map((group) => ({ id: group.bundleId, name: group.name, instance: group.instance, complete: group.complete, issue: group.issue, regularCents: group.regularCents, bundleCents: group.bundleCents, savingsCents: group.savingsCents, lineIds: group.lineIds }));
     const base = { lines: publicLines, surcharges, bundles, bundleSavingsCents: pricing.savingsCents };
     const code = normalizeDiscountCode(discountCode);

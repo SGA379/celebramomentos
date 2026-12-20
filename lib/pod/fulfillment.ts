@@ -12,7 +12,8 @@
 import { Prisma, type OrderItem, type PodFulfillment, type PodProvider } from "@prisma/client";
 import { waitUntil } from "@vercel/functions";
 import { normalizeCrop, normalizeMugCrops, type ImageCrop } from "@/lib/crop";
-import { CALENDAR_COVER_INDEX, POD_PROVIDERS, podProviderFor, variantAttributes } from "@/lib/products";
+import { normalizePhotoFrame, placePhoto, sameShape, type PhotoFrame } from "@/lib/photo-frame";
+import { CALENDAR_COVER_INDEX, MAX_SELECTION_PHOTOS, POD_PROVIDERS, podProviderFor, variantAttributes } from "@/lib/products";
 import { prisma } from "@/lib/server/prisma";
 import { CARD_SIZES } from "@/lib/data";
 import type { CardDesignSide } from "@/lib/store";
@@ -23,9 +24,10 @@ import { mapOrderItem, wallArtPosterPaper } from "./catalog";
 import { podAutoSubmit, podEnvironmentProblem, podMode } from "./config";
 import { paymentEnvironmentFor, recordedPaymentEnvironment } from "@/lib/server/payment-environment";
 import { PodApiError, redact } from "./http";
-import { pdfDeliverable, renderCalendarFile, renderCompositeFile, renderPrintFile, uploadedFiles, type UploadedFile } from "./print-files";
+import { checkCalendarFile, pdfDeliverable, renderCalendarFile, renderCompositeFile, renderPrintFile, uploadedFiles, type UploadedFile } from "./print-files";
 import { boxPixels, calendarLayout, CALENDAR_PDF_VERSION, monthName, type CalendarLanguage } from "./calendar-pdf";
 import { podAdapter } from "./providers";
+import { isDryRunOrder } from "./provider-guard";
 import { mergeTracking, readTracking, resolveItems, trackingDates, withStatusChange } from "./tracking";
 import type { PodFulfillmentStatus, PodIssue, PodMode, ProviderOrderState, Recipient, SubmissionLine } from "./types";
 
@@ -67,7 +69,8 @@ export function logPod(message: string, details: Record<string, unknown>) {
 // database. Rules, so a test order can never become a real, paid print order (and a live one is never touched
 // from a test environment):
 // - every print order keeps the mode it was created in (fulfillment.mode); it is only sent, resent or
-//   confirmed by a site running in that same mode, and sending never changes it;
+//   confirmed by a site running in that same mode, and sending never changes it. The one exception is an
+//   admin of the live site taking over a test (draft) print order of a live payment (takeOverFulfillment);
 // - new print orders are only created for an order paid in the site's own payment environment
 //   (Payment.raw.environment, recorded from Stripe's livemode / the PayPal API used; see
 //   lib/server/payment-environment.ts). Unknown counts as not paid;
@@ -241,19 +244,28 @@ export async function planItem(item: OrderItem, previous: ArtworkSlot[], fixedPr
         if (attached) {
           artwork.push({ kind: "calendar", unit: unitIndex, productRef: unit.productRef, area: spec.area, url: attached.url, source: "admin", description: spec.description, format: "pdf", verified: null });
           const reachable = await pdfDeliverable(attached.url!);
-          if (!reachable.ok) issues.push({ code: "print_file_unreachable", severity: "blocker", message: `${prefix}The print shop could not download the attached calendar file: ${reachable.reason}` });
+          if (!reachable.ok) { issues.push({ code: "print_file_unreachable", severity: "blocker", message: `${prefix}The print shop could not download the attached calendar file: ${reachable.reason}` }); continue; }
+          // Held to the same page count, size, bleed and fonts as a generated file, before it can be sent.
+          const { refused, notes } = await checkCalendarFile(attached.url!, { width: spec.widthMm, height: spec.heightMm });
+          if (refused.length) issues.push({ code: "print_file_invalid", severity: "blocker", message: `${prefix}The attached calendar file would be refused by the print shop: ${refused.slice(0, 3).join(" · ")}` });
+          if (notes.length) issues.push({ code: "print_file_notes", severity: "info", message: `${prefix}Attached calendar file: ${notes.slice(0, 3).join(" · ")}` });
           continue;
         }
         const monthPhotos = Array.from({ length: 12 }, (_, month) => { const url = photos[month]; return url && isCloudinaryUrl(url) && files.has(url) ? url : null; });
         // The customer's own front cover (photos[CALENDAR_COVER_INDEX]); without it the cover uses the first month photo.
         const coverUrl = photos[CALENDAR_COVER_INDEX];
         const cover = coverUrl && isCloudinaryUrl(coverUrl) && files.has(coverUrl) ? coverUrl : null;
+        // How the customer placed each photo (same order as the photos, cover last). Calendars designed before
+        // photos could be placed have none: every photo is then shown whole.
+        const savedFrames = Array.isArray(product.photoFrames) ? product.photoFrames : [];
+        const frames = Array.from({ length: MAX_SELECTION_PHOTOS }, (_, index) => (savedFrames[index] && typeof savedFrames[index] === "object" ? normalizePhotoFrame(savedFrames[index] as Partial<PhotoFrame>) : null));
+        const placed = frames.flatMap((frame, index) => (frame ? [`${index}:${frame.fit},${frame.zoom},${frame.x},${frame.y}`] : []));
         // The studio shows next year's calendar (CalendarStudio); the order's date stands for the day it was designed.
         const year = item.createdAt.getFullYear() + 1;
         const language = await calendarLanguage(item.orderId);
         // The generator version is part of the signature: a PDF made by an older generator (e.g. the ones Gelato's
         // preflight could not process) is made again instead of being reused.
-        const signature = [year, language, `${spec.widthMm}x${spec.heightMm}`, ...monthPhotos.map((url) => url || "-"), ...(cover ? [`cover:${cover}`] : []), `pdf:v${CALENDAR_PDF_VERSION}`].join("|");
+        const signature = [year, language, `${spec.widthMm}x${spec.heightMm}`, ...monthPhotos.map((url) => url || "-"), ...(cover ? [`cover:${cover}`] : []), ...(placed.length ? [`frames:${placed.join(";")}`] : []), `pdf:v${CALENDAR_PDF_VERSION}`].join("|");
         const pageMm = { width: spec.widthMm, height: spec.heightMm };
         const base = { kind: "calendar" as const, unit: unitIndex, productRef: unit.productRef, area: spec.area, description: spec.description, format: "pdf" as const };
         if (!monthPhotos.some(Boolean)) {
@@ -263,7 +275,7 @@ export async function planItem(item: OrderItem, previous: ArtworkSlot[], fixedPr
         }
         const reusable = before?.kind === "calendar" && before.source === "design" && before.url && before.signature === signature ? before : null;
         let failure: string | null = null;
-        const made = reusable ? null : await renderCalendarFile({ orderId: item.orderId, itemId: item.id, unit: unitIndex, area: spec.area, photos: monthPhotos, cover, year, language, pageMm }).catch((reason) => { failure = reason instanceof Error ? reason.message : "unknown error"; return null; });
+        const made = reusable ? null : await renderCalendarFile({ orderId: item.orderId, itemId: item.id, unit: unitIndex, area: spec.area, photos: monthPhotos, cover, placements: frames, sizes: Object.fromEntries([...monthPhotos, cover].flatMap((photo) => (photo ? [[photo, sizeOf(photo)]] : []))), year, language, pageMm }).catch((reason) => { failure = reason instanceof Error ? reason.message : "unknown error"; return null; });
         const url = reusable?.url ?? made?.url ?? null;
         // Kept on the slot so every later check verifies the stored file and the note below survives reuse.
         const file = made ? { bytes: made.bytes, md5: made.md5, dpi: made.dpi, quality: made.quality, maxBytes: made.maxBytes } : reusable?.file ?? null;
@@ -279,14 +291,18 @@ export async function planItem(item: OrderItem, previous: ArtworkSlot[], fixedPr
         if (!reachable.ok) issues.push({ code: "print_file_unreachable", severity: "blocker", message: `${prefix}The calendar PDF was made, but the print shop could not download it${reachable.corrupt ? " intact" : ""}: ${reachable.reason}` });
         // Photos are stepped down only to fit the file storage's upload limit; the admin is told, never silently.
         if (file && (file.dpi < 300 || file.quality < 75)) issues.push({ code: "calendar_photos_reduced", severity: "info", message: `${prefix}To stay within the ${Math.round(file.maxBytes / 1_048_576)} MB upload limit of the file storage, the calendar photos were saved at ${file.dpi} dpi, JPEG quality ${file.quality} (within Gelato's 150–300 dpi). A larger storage plan avoids this` });
-        // Notes for the admin (the calendar is still sent): empty months and photos below 150 dpi.
+        // A calendar is sold with a photo for every month: one that is missing here was lost on the way (the
+        // upload record is gone, or the link is not from this site), so the order waits for an admin.
         const empty = monthPhotos.map((photo, month) => (photo ? null : monthName(language, month))).filter(Boolean);
-        if (empty.length) issues.push({ code: "calendar_months_without_photo", severity: "info", message: `${prefix}${12 - empty.length} of 12 months have a photo; ${empty.join(", ")} get a page with the month name instead` });
-        const box = boxPixels(calendarLayout(pageMm).month);
-        const low = monthPhotos.map((photo, month) => { const size = sizeOf(photo); return size && Math.max(box.width / size.width, box.height / size.height) > 2 ? monthName(language, month) : null; }).filter(Boolean);
-        const coverBox = boxPixels(calendarLayout(pageMm).cover);
-        const coverSize = sizeOf(cover);
-        if (coverSize && Math.max(coverBox.width / coverSize.width, coverBox.height / coverSize.height) > 2) low.unshift("cover");
+        if (empty.length) issues.push({ code: "calendar_months_without_photo", severity: "warning", message: `${prefix}${12 - empty.length} of 12 months have a photo; ${empty.join(", ")} would get a page with the month name instead. Check with the customer before sending` });
+        const layout = calendarLayout(pageMm);
+        const slots = [...(cover ? [{ name: "cover", photo: cover, box: boxPixels(layout.cover), frame: frames[CALENDAR_COVER_INDEX] }] : []), ...monthPhotos.flatMap((photo, month) => (photo ? [{ name: monthName(language, month), photo, box: boxPixels(layout.month), frame: frames[month] }] : []))];
+        // The preview was made for a photo and a frame of another shape than the print file: what the customer
+        // approved cannot be repeated exactly, so a person looks at the file first.
+        const changed = slots.filter(({ photo, box, frame }) => { const size = sizeOf(photo); return frame && ((size && frame.photo && !sameShape(size, frame.photo)) || (frame.frame && !sameShape(box, frame.frame))); }).map(({ name }) => name);
+        if (changed.length) issues.push({ code: "calendar_preview_differs", severity: "warning", message: `${prefix}The photo or its frame is not the shape the customer's preview had: ${changed.join(", ")}. Open the calendar PDF and check these pages before sending` });
+        // A note only (the calendar is still sent): photos enlarged below 150 dpi at the size they are printed.
+        const low = slots.filter(({ photo, box, frame }) => { const size = sizeOf(photo); return size && placePhoto(size, box, frame).scale > 2; }).map(({ name }) => name);
         if (low.length) issues.push({ code: "low_resolution", severity: "info", message: `${prefix}Photos below 150 dpi on the calendar page: ${low.join(", ")}` });
         continue;
       }
@@ -658,7 +674,20 @@ export async function resendFulfillment(fulfillmentId: string): Promise<SubmitRe
   if (!previousOrderDead(fulfillment.provider, previous)) return { ok: false, status: fulfillment.status, message: `${label} order ${previousId} is “${previous.providerStatus}”, not cancelled: it may still be produced, so nothing was resent. Refresh its status, or cancel it first` };
 
   const base = fulfillment.reference.replace(/-R\d+$/, "");
-  const reference = `${base}-R${Number(fulfillment.reference.match(/-R(\d+)$/)?.[1] ?? 1) + 1}`;
+  const round = Number(fulfillment.reference.match(/-R(\d+)$/)?.[1] ?? 1);
+  const reference = `${base}-R${round + 1}`;
+  // The order we know of is dead, but someone may have made a replacement by hand in the shop's dashboard.
+  if (mode === "live" && adapter.openOrders) {
+    try {
+      const used = [base, ...Array.from({ length: round }, (_, index) => `${base}-R${index + 2}`)];
+      const other = (await adapter.openOrders(used, mode)).find((order) => order.providerOrderId !== previousId);
+      if (other) return { ok: false, status: fulfillment.status, message: `${label} already has another order for these items: ${other.providerOrderId} (${other.providerStatus}). Nothing was resent, so the customer does not get it twice. Use that order, or cancel (or delete) it in the ${label} dashboard first` };
+    } catch (reason) {
+      const message = reason instanceof Error ? reason.message : "unknown error";
+      logPod("resend duplicate check failed", { fulfillmentId, provider: fulfillment.provider, message });
+      return { ok: false, status: fulfillment.status, message: `${label} could not be asked whether it already has another order for these items (${message}); nothing was resent` };
+    }
+  }
   const note = `Resent as ${reference}: ${label} order ${previousId} (${previous.providerStatus}) was not produced`;
   const before = readTracking(fulfillment.tracking);
   const tracking = { shipments: [], estimatedDelivery: null, expectedDispatch: null, history: [...(before.history || []), { at: new Date().toISOString(), description: note, location: null }].slice(-50) };
@@ -677,6 +706,81 @@ export async function resendFulfillment(fulfillmentId: string): Promise<SubmitRe
   const ready = await refreshReadiness(fulfillmentId, { replan: true });
   if (ready?.status !== "READY") return { ok: false, status: ready?.status ?? "NEEDS_ATTENTION", message: `Ready to resend as ${reference}, but held: ${ready?.lastError || "check the print files"}` };
   return submitFulfillment(fulfillmentId);
+}
+
+// Shops whose test mode is a separate test environment: an order there can never become a real one.
+const SEPARATE_TEST_ENVIRONMENT: PodProvider[] = ["PRODIGI", "PRINTEERS"];
+
+// Whether a print order is stuck: a customer paid it live, but it was made (or last sent) by a test
+// environment, so the live site may not send, resend, refresh or cancel it.
+export function strandedInTest(fulfillment: { mode: string; status: PodFulfillmentStatus; providerOrderId: string | null; shippedAt: Date | null }, payment: OrderPaymentState) {
+  if (fulfillment.mode !== "draft" || podMode() !== "live" || payment !== "verified" || fulfillment.shippedAt) return false;
+  return NOT_SENT.includes(fulfillment.status) || (fulfillment.status === "SUBMITTED" && isDryRunOrder(fulfillment.providerOrderId));
+}
+
+export type PrintProblem = { order: string; provider: PodProvider; message: string };
+
+// Paid orders that will not be printed unless someone acts: the print order failed and is not being retried, is
+// held for attention, or is stranded. Shown on the admin dashboard, because nothing else reports them.
+export async function printProblems(): Promise<PrintProblem[]> {
+  const mode = podMode();
+  const rows = await prisma.podFulfillment.findMany({
+    where: { order: { status: { in: [...PAID_ORDER] } }, OR: [{ mode, status: "FAILED", nextAttemptAt: null }, { mode, status: "NEEDS_ATTENTION" }, ...(mode === "live" ? [{ mode: "draft", shippedAt: null, status: { in: [...NOT_SENT, "SUBMITTED" as const] } }] : [])] },
+    select: { provider: true, mode: true, status: true, lastError: true, providerOrderId: true, shippedAt: true, order: { select: { number: true, status: true, payments: { where: { status: "SUCCEEDED" }, select: { status: true, raw: true } } } } },
+    orderBy: { createdAt: "desc" },
+    take: 200,
+  });
+  return rows
+    .filter((row) => row.mode === mode || strandedInTest(row, orderPaymentState(row.order, "live")))
+    .map((row) => ({ order: row.order.number, provider: row.provider, message: (row.mode === mode ? row.lastError || "Held for attention" : "Paid, but not sent: a test environment holds this print order").slice(0, 200) }));
+}
+
+// An admin of the live site takes over a stranded print order. Nothing is sent here: the print order becomes
+// a live one that stays FAILED, without an automatic retry, until the admin sends it (“Retry now”, which looks
+// the reference up at the shop first) or resends it. Only for a payment recorded as live, and only when the
+// test environment's order can no longer be produced.
+export async function takeOverFulfillment(fulfillmentId: string): Promise<SubmitResult> {
+  const fulfillment = await prisma.podFulfillment.findUnique({ where: { id: fulfillmentId } });
+  if (!fulfillment) return { ok: false, status: "FAILED", message: "Print order not found" };
+  if (podMode() !== "live") return { ok: false, status: fulfillment.status, message: "Only the live site can take over a print order" };
+  if (fulfillment.mode !== "draft") return { ok: false, status: fulfillment.status, message: "This is already a live print order" };
+  if ((await paymentState(fulfillment.orderId, "live")) !== "verified") return { ok: false, status: fulfillment.status, message: "Only a print order whose payment is recorded as live can be taken over; this one was paid in test mode (or before payment environments were recorded)" };
+  if (!strandedInTest(fulfillment, "verified")) return { ok: false, status: fulfillment.status, message: `A print order that is ${fulfillment.status.toLowerCase().replace("_", " ")} cannot be taken over` };
+  const label = podProviderLabel(fulfillment.provider);
+  const previousId = fulfillment.providerOrderId;
+  const neverReal = !previousId || isDryRunOrder(previousId) || SEPARATE_TEST_ENVIRONMENT.includes(fulfillment.provider);
+  let providerStatus = fulfillment.providerStatus;
+  if (!neverReal) {
+    let previous: ProviderOrderState | null;
+    try {
+      previous = await podAdapter(fulfillment.provider).fetchStatus(previousId, "live");
+    } catch (reason) {
+      const message = reason instanceof Error ? reason.message : "unknown error";
+      logPod("take-over check failed", { fulfillmentId, provider: fulfillment.provider, message });
+      return { ok: false, status: fulfillment.status, message: `${label} order ${previousId} could not be checked (${message}); nothing was changed` };
+    }
+    if (!previous || !previousOrderDead(fulfillment.provider, previous)) return { ok: false, status: fulfillment.status, message: `${label} order ${previousId} is “${previous?.providerStatus ?? "unknown"}” and may still be produced; nothing was changed. Cancel (or delete) it in the ${label} dashboard first` };
+    providerStatus = previous.providerStatus;
+  }
+  const next = neverReal ? "It was never sent as a real order: check it, then use “Retry now”." : `${label} did not produce order ${previousId} (${providerStatus}): check the print files, then use “Resend as new order”.`;
+  const before = readTracking(fulfillment.tracking);
+  const tracking = { ...before, history: [...(before.history || []), { at: new Date().toISOString(), description: `Taken over by the live site from a test environment${previousId ? ` (${label} order ${previousId}, ${providerStatus || "no status"})` : ""}`, location: null }].slice(-50) };
+  const claimed = await prisma.podFulfillment.updateMany({
+    where: { id: fulfillmentId, mode: "draft", status: fulfillment.status, providerOrderId: previousId },
+    data: {
+      mode: "live",
+      status: "FAILED",
+      nextAttemptAt: null,
+      lastError: `Taken over from a test environment. ${next}`,
+      tracking: tracking as unknown as Prisma.InputJsonValue,
+      // Counted as tried, so the first real send looks for an order with this reference before making one.
+      attempts: Math.max(1, fulfillment.attempts),
+      ...(neverReal ? { providerOrderId: null, providerStatus: null, submittedAt: null } : { providerStatus }),
+    },
+  });
+  if (claimed.count !== 1) return { ok: false, status: fulfillment.status, message: "Its state changed meanwhile; refresh and try again" };
+  logPod("print order taken over by the live site", { fulfillmentId, provider: fulfillment.provider, previousId });
+  return { ok: true, status: "FAILED", message: next };
 }
 
 // Cancels a print order. One not sent yet is simply marked cancelled (it is never sent); one sent is
@@ -734,7 +838,7 @@ export async function syncFulfillment(fulfillmentId: string): Promise<SubmitResu
 
 // Problems that mean the print file itself is missing or wrong.
 const ARTWORK_BLOCKERS = ["missing_photos", "print_file_required", "print_file_invalid"];
-const NOT_SENT = ["NEEDS_ATTENTION", "READY", "FAILED"];
+const NOT_SENT: PodFulfillmentStatus[] = ["NEEDS_ATTENTION", "READY", "FAILED"];
 
 // An order item whose print files can still change (its print order was not sent).
 async function editableItem(itemId: string) {

@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { hashPassword, requireCustomer } from "@/lib/server/auth";
+import { hashPassword, requireCustomer, verifyPassword } from "@/lib/server/auth";
 import { publicCustomer } from "@/lib/server/cart";
 import { handleApiError, jsonError } from "@/lib/server/http";
 import { prisma } from "@/lib/server/prisma";
@@ -18,6 +18,10 @@ export async function PATCH(request: NextRequest) {
   if (error) return error;
   try {
     const input = customerProfileSchema.parse(await request.json());
+    // A new password needs the current one, so an account left open on a shared device cannot be taken over.
+    if (input.password && customer.passwordHash && !(input.currentPassword && await verifyPassword(input.currentPassword, customer.passwordHash))) {
+      return jsonError("La contraseña actual no es correcta.", 400);
+    }
     const email = input.email?.trim().toLowerCase();
     if (email && email !== customer.email) {
       const taken = await prisma.customer.findUnique({ where: { email }, select: { id: true } });

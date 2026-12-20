@@ -4,19 +4,40 @@ import { revalidatePath } from "next/cache";
 import type { Prisma } from "@prisma/client";
 import { z } from "zod";
 import { MAX_BUNDLE_ITEMS, bundleIsOnSale, bundleSavings, bundleSlug, priceBundles, type BundleDefinition, type BundleLine } from "@/lib/bundles";
-import { PRODUCT_KIND_INFO, isProductKind } from "@/lib/products";
+import { DEFAULT_CARD_SIZE, DEFAULT_CARD_SIZE_PRICES, type CardSize } from "@/lib/data";
+import { PRODUCT_KIND_INFO, isProductKind, productCardTemplate, type CatalogProduct } from "@/lib/products";
+import type { ResolvedCartLine } from "./catalog";
 import { CatalogError } from "./errors";
 import { prisma } from "./prisma";
+import { getCardSizePrices } from "./settings";
 
 type Db = Prisma.TransactionClient | typeof prisma;
 
-// Packs are made of the products customised in a studio. Cards are sold through the card editor, not a studio.
-export const BUNDLE_PRODUCT_KINDS = ["WALL_ART", "MAGNET", "PHONE_CASE", "MUG", "CALENDAR"] as const;
+// What a pack may include: the products customised in a studio, and cards. A card product stands for one card
+// template (its metadata.templateSlug) and is customised in the card editor; the pack includes it in the
+// standard size, and a customer who picks a dearer size pays the difference.
+export const BUNDLE_PRODUCT_KINDS = ["POSTCARD", "WALL_ART", "MAGNET", "PHONE_CASE", "MUG", "CALENDAR"] as const;
+
+// What the cards of a pack depend on besides their product: the price of each size, and the templates that are
+// switched off (a card of such a template cannot be bought).
+export type CardFacts = { sizePrices: Record<CardSize, number>; inactiveTemplates: ReadonlySet<string> };
+const NO_CARD_FACTS: CardFacts = { sizePrices: DEFAULT_CARD_SIZE_PRICES, inactiveTemplates: new Set() };
+const isCard = (product: { kind: string }) => product.kind === "POSTCARD";
+const cardTemplate = (product: { metadata?: unknown }) => productCardTemplate({ metadata: (product.metadata ?? null) as CatalogProduct["metadata"] });
+
+async function cardFacts(products: { kind: string; metadata?: unknown }[], db: Db): Promise<CardFacts> {
+  const cards = products.filter(isCard);
+  if (!cards.length) return NO_CARD_FACTS;
+  const slugs = Array.from(new Set(cards.map(cardTemplate)));
+  const [sizePrices, active] = await Promise.all([getCardSizePrices(), db.postcardTemplate.findMany({ where: { slug: { in: slugs }, active: true }, select: { slug: true } })]);
+  const sold = new Set(active.map((template) => template.slug));
+  return { sizePrices, inactiveTemplates: new Set(slugs.filter((slug) => !sold.has(slug))) };
+}
 
 const itemsInclude = {
   orderBy: { sortOrder: "asc" },
   include: {
-    product: { select: { id: true, name: true, kind: true, active: true, basePriceCents: true, images: { take: 1, orderBy: { sortOrder: "asc" }, select: { alt: true, asset: { select: { url: true } } } }, variants: { where: { active: true }, select: { id: true } } } },
+    product: { select: { id: true, name: true, kind: true, active: true, basePriceCents: true, metadata: true, images: { take: 1, orderBy: { sortOrder: "asc" }, select: { alt: true, asset: { select: { url: true } } } }, variants: { where: { active: true }, select: { id: true } } } },
     variant: { select: { id: true, name: true, priceCents: true, active: true } },
   },
 } satisfies Prisma.Bundle$itemsArgs;
@@ -52,12 +73,14 @@ export function parseBundleInput(body: unknown): BundleInput {
 }
 
 // A pack as the shop and the admin show it.
-export function toBundleView(bundle: BundleRow, now: Date = new Date()) {
+export function toBundleView(bundle: BundleRow, now: Date = new Date(), cards: CardFacts = NO_CARD_FACTS) {
   const items = bundle.items.map((item) => {
-    const unitPriceCents = item.variant ? item.variant.priceCents : item.product.basePriceCents;
-    const needsSize = item.product.variants.length > 0;
-    // Still sellable: the product is on sale and, when it has sizes, the pack's size still exists.
-    const available = item.product.active && (!needsSize || Boolean(item.variant?.active));
+    const template = isCard(item.product) ? cardTemplate(item.product) : null;
+    const unitPriceCents = template ? item.product.basePriceCents + cards.sizePrices[DEFAULT_CARD_SIZE] : item.variant ? item.variant.priceCents : item.product.basePriceCents;
+    const needsSize = !template && item.product.variants.length > 0;
+    // Still sellable: the product is on sale and, when it has sizes, the pack's size still exists (a card: its
+    // template is switched on).
+    const available = item.product.active && (!needsSize || Boolean(item.variant?.active)) && !(template && cards.inactiveTemplates.has(template));
     return {
       id: item.id,
       productId: item.productId,
@@ -65,7 +88,9 @@ export function toBundleView(bundle: BundleRow, now: Date = new Date()) {
       quantity: item.quantity,
       name: item.product.name,
       kind: item.product.kind,
-      path: isProductKind(item.product.kind) ? PRODUCT_KIND_INFO[item.product.kind].path : "/",
+      // Where the customer customises it: the product's studio, or the card editor opened on the card's template.
+      path: template ? "/customize" : isProductKind(item.product.kind) ? PRODUCT_KIND_INFO[item.product.kind].path : "/",
+      template,
       variantName: item.variant?.name ?? null,
       image: item.product.images[0]?.asset.url ?? null,
       imageAlt: item.product.images[0]?.alt ?? null,
@@ -97,16 +122,22 @@ export function toBundleView(bundle: BundleRow, now: Date = new Date()) {
 }
 export type BundleView = ReturnType<typeof toBundleView>;
 
+// Stored packs as the shop and the admin show them, with the current card prices and templates.
+export async function bundleViews(rows: BundleRow[], now: Date = new Date(), db: Db = prisma): Promise<BundleView[]> {
+  const cards = await cardFacts(rows.flatMap((row) => row.items.map((item) => item.product)), db);
+  return rows.map((row) => toBundleView(row, now, cards));
+}
+
 // Packs the shop shows: on sale now and complete.
 export async function getPublicBundles(now: Date = new Date(), db: Db = prisma): Promise<BundleView[]> {
   const rows = await db.bundle.findMany({ where: { status: "ACTIVE" }, include: bundleInclude, orderBy: { createdAt: "desc" } });
-  return rows.map((row) => toBundleView(row, now)).filter((bundle) => bundle.onSale);
+  return (await bundleViews(rows, now, db)).filter((bundle) => bundle.onSale);
 }
 
 // One pack for its page (by address) or for a studio (by id): only when it is on sale.
 export async function getPublicBundle(key: string, now: Date = new Date(), db: Db = prisma): Promise<BundleView | null> {
   const row = await db.bundle.findFirst({ where: { status: "ACTIVE", OR: [{ slug: key }, { id: key }] }, include: bundleInclude });
-  const view = row ? toBundleView(row, now) : null;
+  const [view] = row ? await bundleViews([row], now, db) : [];
   return view?.onSale ? view : null;
 }
 
@@ -117,9 +148,9 @@ export async function loadBundlesOnSale(ids: string[], now: Date = new Date(), d
   if (!unique.length) return new Map();
   const rows = await db.bundle.findMany({ where: { id: { in: unique }, status: "ACTIVE" }, include: bundleInclude });
   const definitions = new Map<string, BundleDefinition>();
-  for (const row of rows) {
-    const view = toBundleView(row, now);
-    if (!view.onSale) continue;
+  const views = await bundleViews(rows, now, db);
+  for (const [index, row] of rows.entries()) {
+    if (!views[index].onSale) continue;
     definitions.set(row.id, { id: row.id, name: row.name, priceCents: row.priceCents, items: row.items.map((item) => ({ id: item.id, productId: item.productId, variantId: item.variantId, quantity: item.quantity })) });
   }
   return definitions;
@@ -131,6 +162,17 @@ export async function priceCartBundles(lines: BundleLine[], now: Date = new Date
   const available = await loadBundlesOnSale(lines.flatMap((line) => (line.bundle ? [line.bundle.id] : [])), now, db);
   return priceBundles(lines, available);
 }
+
+// A priced cart line as the pack pricing sees it. The quote and the order both use it, so they always agree.
+export const packLine = (line: { id: string; quantity: number; bundle: BundleLine["bundle"] }, resolved: ResolvedCartLine): BundleLine => ({
+  id: line.id,
+  quantity: line.quantity,
+  productId: resolved.productId,
+  variantId: resolved.product?.variantId ?? null,
+  unitPriceCents: resolved.unitPriceCents,
+  extraUnitCents: resolved.cardSizeExtraCents ?? 0,
+  bundle: line.bundle ?? null,
+});
 
 // Checks a pack the admin is saving against the catalogue, and returns the items ready to store. Throws a
 // CatalogError (shown to the admin) for anything that could not be sold properly.
@@ -148,18 +190,23 @@ export async function checkBundleInput(input: BundleInput, db: Db = prisma) {
 
   const products = await db.product.findMany({
     where: { id: { in: input.items.map((item) => item.productId) } },
-    select: { id: true, name: true, kind: true, active: true, basePriceCents: true, variants: { where: { active: true }, select: { id: true, name: true, priceCents: true } } },
+    select: { id: true, name: true, kind: true, active: true, basePriceCents: true, metadata: true, variants: { where: { active: true }, select: { id: true, name: true, priceCents: true } } },
   });
   const byId = new Map(products.map((product) => [product.id, product]));
+  const cards = await cardFacts(products, db);
   let regularCents = 0;
   const items = input.items.map((item, index) => {
     const product = byId.get(item.productId);
     if (!product) throw new CatalogError("One of the products no longer exists.", 400);
-    if (!(BUNDLE_PRODUCT_KINDS as readonly string[]).includes(product.kind)) throw new CatalogError(`“${product.name}” is a card; packs can include mugs, wall art, calendars, magnets and phone cases.`, 400);
+    if (!(BUNDLE_PRODUCT_KINDS as readonly string[]).includes(product.kind)) throw new CatalogError(`“${product.name}” cannot be sold in a pack.`, 400);
     if (input.status === "ACTIVE" && !product.active) throw new CatalogError(`“${product.name}” is switched off. Switch it on, or take it out of the pack, before activating the pack.`, 400);
     let unitCents = product.basePriceCents;
     let variantId: string | null = null;
-    if (product.variants.length) {
+    if (isCard(product)) {
+      if (item.variantId) throw new CatalogError(`“${product.name}” has no sizes to choose here: the customer picks the card size.`, 400);
+      if (input.status === "ACTIVE" && cards.inactiveTemplates.has(cardTemplate(product))) throw new CatalogError(`The card template of “${product.name}” is switched off. Switch it on in Templates, or take the card out of the pack, before activating the pack.`, 400);
+      unitCents += cards.sizePrices[DEFAULT_CARD_SIZE];
+    } else if (product.variants.length) {
       const variant = product.variants.find((candidate) => candidate.id === item.variantId);
       if (!variant) throw new CatalogError(`Choose a size for “${product.name}”.`, 400);
       variantId = variant.id;

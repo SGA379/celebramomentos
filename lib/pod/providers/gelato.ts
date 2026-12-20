@@ -136,6 +136,16 @@ export function parseGelatoOrder(order: GelatoOrder): ProviderOrderState {
   };
 }
 
+const isDraft = (order: GelatoOrder) => (order.orderType || "").toLowerCase() === "draft";
+
+// An order Gelato will neither produce nor charge any more: cancelled, or failed with its payment cancelled.
+export function gelatoOrderDead(order: Pick<GelatoOrder, "fulfillmentStatus" | "financialStatus">) {
+  const status = (order.fulfillmentStatus || "").toLowerCase();
+  return /cancel/.test(status) || (status === "failed" && (order.financialStatus || "").toLowerCase() === "canceled");
+}
+
+const withRaw = (order: GelatoOrder): ProviderOrderState => ({ ...parseGelatoOrder(order), raw: { orderType: order.orderType, fulfillmentStatus: order.fulfillmentStatus, financialStatus: order.financialStatus } });
+
 export function buildGelatoOrder(input: SubmissionInput) {
   const [firstName, ...rest] = input.recipient.name.trim().split(/\s+/);
   return {
@@ -217,6 +227,10 @@ export function gelatoAdapter(fetchImpl?: FetchLike): PodAdapter {
       throw reason;
     }
   };
+  const ordersByReference = async (references: string[]) => {
+    const { body } = await request<{ orders?: GelatoOrder[] }>("/v4/orders:search", { method: "POST", body: JSON.stringify({ orderReferenceIds: references, limit: 100 }) });
+    return (body?.orders || []).filter((order) => Boolean(order.orderReferenceId) && references.includes(order.orderReferenceId!));
+  };
   const gone = (providerOrderId: string): ProviderOrderState => ({ providerOrderId, providerStatus: "deleted at Gelato", status: "CANCELLED", problem: null });
   return {
     provider: "GELATO",
@@ -233,11 +247,17 @@ export function gelatoAdapter(fetchImpl?: FetchLike): PodAdapter {
       if (!body?.id) throw new Error("Gelato did not return an order id");
       return { ...parseGelatoOrder(body), raw: { id: body.id, orderType: body.orderType, fulfillmentStatus: body.fulfillmentStatus, financialStatus: body.financialStatus } };
     },
-    // Gelato has no idempotency key; before re-sending an order whose result is unknown we look it up.
-    async findByReference(reference) {
-      const { body } = await request<{ orders?: GelatoOrder[] }>("/v4/orders:search", { method: "POST", body: JSON.stringify({ orderReferenceIds: [reference], limit: 10 }) });
-      const match = (body.orders || []).find((order) => order.orderReferenceId === reference);
-      return match ? parseGelatoOrder(match) : null;
+    // Gelato has no idempotency key; before re-sending an order whose result is unknown we look it up. Gelato
+    // accepts several orders with one reference (e.g. a replacement made by hand in its dashboard), so the one
+    // that is still going wins over a failed or cancelled one; live mode never takes a draft for the real order.
+    async findByReference(reference, mode) {
+      const found = (await ordersByReference([reference])).filter((order) => mode !== "live" || !isDraft(order));
+      const match = found.find((order) => !gelatoOrderDead(order)) ?? found[0];
+      return match ? withRaw(match) : null;
+    },
+    // Every order with these references that can still be produced (drafts included: someone may confirm them).
+    async openOrders(references) {
+      return (await ordersByReference(references)).filter((order) => !gelatoOrderDead(order)).map(withRaw);
     },
     // Converts the draft into a real order (Gelato then produces and charges it).
     async confirmDraft(providerOrderId) {
@@ -253,7 +273,7 @@ export function gelatoAdapter(fetchImpl?: FetchLike): PodAdapter {
       const id = encodeURIComponent(providerOrderId);
       const current = await orderOrGone(providerOrderId);
       if (!current) return gone(providerOrderId);
-      if ((current.orderType || "").toLowerCase() === "draft") {
+      if (isDraft(current)) {
         await request<unknown>(`/v4/orders/${id}`, { method: "DELETE" });
         return { providerOrderId, providerStatus: "draft deleted", status: "CANCELLED", problem: null, raw: { deleted: true } };
       }

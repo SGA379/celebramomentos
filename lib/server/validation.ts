@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { CARD_SIZE_IDS } from "@/lib/data";
+import { MAX_STORED_ZOOM } from "@/lib/photo-frame";
 import { CARD_TEMPLATE_SLUGS, MAX_PRODUCT_PHOTOS, MAX_SELECTION_PHOTOS, POD_PROVIDERS, PRODUCT_KINDS } from "@/lib/products";
 
 export const adminLoginSchema = z.object({ email: z.string().email(), password: z.string().min(8).max(200) });
@@ -29,6 +30,17 @@ export const customerProfileSchema = z.object({
   email: z.string().email().max(160).optional(),
   phone: z.string().min(7).max(40).optional().nullable(),
   password: z.string().min(6).max(200).optional(),
+  currentPassword: z.string().min(1).max(200).optional(),
+});
+const pixelSizeSchema = z.object({ width: z.number().positive().max(100_000), height: z.number().positive().max(100_000) });
+// How a photo sits in its calendar frame (lib/photo-frame.ts PhotoFrame).
+const photoFrameSchema = z.object({
+  fit: z.enum(["contain", "cover"]),
+  zoom: z.number().min(1).max(MAX_STORED_ZOOM),
+  x: z.number().min(0).max(1),
+  y: z.number().min(0).max(1),
+  photo: pixelSizeSchema.nullable().default(null),
+  frame: pixelSizeSchema.nullable().default(null),
 });
 export const cartLineSchema = z.object({
   id: z.string().min(1).max(80).optional(),
@@ -63,6 +75,8 @@ export const cartLineSchema = z.object({
         front: z.object({ zoom: z.number().min(1).max(4), x: z.number().min(0).max(1), y: z.number().min(0).max(1) }),
         back: z.object({ zoom: z.number().min(1).max(4), x: z.number().min(0).max(1), y: z.number().min(0).max(1) }),
       }).nullable().optional(),
+      // Calendars: position and zoom of each photo, in the order of `photos` (lib/photo-frame.ts).
+      photoFrames: z.array(photoFrameSchema.nullable()).max(MAX_SELECTION_PHOTOS).optional(),
       priceCents: z.number().int().nonnegative(),
       // Phone cases: the Printeers phone model and photo framing (checked again on the server).
       printeers: z.object({

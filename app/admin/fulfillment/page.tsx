@@ -18,7 +18,7 @@ type TrackingEvent = { at: string | null; description: string; location: string 
 type Shipment = { id: string; carrier: string | null; service: string | null; trackingNumber: string | null; trackingUrl: string | null; status: string; shippedAt: string | null; deliveredAt: string | null; estimatedDelivery: { from: string | null; to: string | null } | null; location: string | null; items: { itemId: string | null; sku?: string | null; quantity: number | null }[]; events: TrackingEvent[] };
 type Tracking = { shipments: Shipment[]; estimatedDelivery: { from: string | null; to: string | null } | null; expectedDispatch: string | null; history?: TrackingEvent[] };
 type Fulfillment = {
-  id: string; provider: string; status: string; mode: string; reference: string; providerOrderId: string | null; providerStatus: string | null;
+  id: string; provider: string; status: string; mode: string; stranded: boolean; reference: string; providerOrderId: string | null; providerStatus: string | null;
   carrier: string | null; trackingNumber: string | null; trackingUrl: string | null; attempts: number; lastError: string | null; nextAttemptAt: string | null;
   submittedAt: string | null; shippedAt: string | null; deliveredAt: string | null; lastSyncedAt: string | null; createdAt: string;
   tracking: Tracking; latestEvent: (TrackingEvent & { shipmentId: string }) | null;
@@ -110,7 +110,7 @@ export default function AdminFulfillmentPage() {
         : <div className="overflow-x-auto"><table className="w-full min-w-[1040px] text-left"><thead><tr className="border-b border-[#e4e7ee] bg-[#fafbfc] text-[10px] uppercase tracking-[.14em] text-[#9297a4]"><th className="px-5 py-3">Order</th><th className="px-5 py-3">Print shop</th><th className="px-5 py-3">Status</th><th className="px-5 py-3">Shop order</th><th className="px-5 py-3">Tracking</th><th className="px-5 py-3">Delivery</th><th className="px-5 py-3">Last problem</th></tr></thead>
           <tbody>{data.fulfillments.map((item) => <tr key={item.id} onClick={() => setSelectedId(item.id)} className="cursor-pointer border-b border-[#eef0f4] text-sm hover:bg-[#fafbfc]">
             <td className="px-5 py-4"><span className="block font-black">{item.order.number}</span><span className="block text-[11px] text-[#9297a4]">{item.order.email} · {date(item.order.createdAt)}</span></td>
-            <td className="whitespace-nowrap px-5 py-4 font-bold">{podProviderLabel(item.provider)}{item.mode === "draft" && <span className="ml-2 rounded bg-[#fff6e0] px-1.5 py-0.5 text-[10px] font-black text-[#8a5a00]">DRAFT</span>}</td>
+            <td className="whitespace-nowrap px-5 py-4 font-bold">{podProviderLabel(item.provider)}{item.mode === "draft" && <span className="ml-2 rounded bg-[#fff6e0] px-1.5 py-0.5 text-[10px] font-black text-[#8a5a00]">DRAFT</span>}{item.stranded && <span className="ml-1 rounded bg-[#fff0e8] px-1.5 py-0.5 text-[10px] font-black text-[#c94758]">PAID, NOT SENT</span>}</td>
             <td className="whitespace-nowrap px-5 py-4"><StatusBadge tone={STATUS_TONE[item.status]}>{STATUS_LABEL[item.status]}</StatusBadge></td>
             <td className="px-5 py-4 text-xs"><span className="block font-bold">{item.providerOrderId || "—"}</span><span className="text-[#9297a4]">{item.providerStatus || ""}</span></td>
             <td className="px-5 py-4 text-xs">{item.trackingUrl ? <a href={item.trackingUrl} target="_blank" rel="noreferrer" onClick={(event) => event.stopPropagation()} className="font-black text-[#ee5264] underline">{item.trackingNumber || "Track"}</a> : item.trackingNumber || "—"}
@@ -131,8 +131,9 @@ function Detail({ item, mode, busy, onClose, act, onToast }: { item: Fulfillment
   const onlyWarnings = issues.some((issue) => issue.severity === "warning") && issues.every((issue) => issue.severity !== "blocker");
   // A print order the shop already has (and failed or cancelled) is not sent again under the same reference:
   // it is resent as a new order after the cause is fixed.
-  const canSend = !item.providerOrderId && (item.status === "READY" || item.status === "FAILED" || (item.status === "NEEDS_ATTENTION" && onlyWarnings));
-  const canResend = Boolean(item.providerOrderId) && ["FAILED", "CANCELLED"].includes(item.status) && !item.shippedAt;
+  // A test (draft) print order is never sent from the live site; a stranded one is taken over first.
+  const canSend = !item.stranded && !item.providerOrderId && (item.status === "READY" || item.status === "FAILED" || (item.status === "NEEDS_ATTENTION" && onlyWarnings));
+  const canResend = !item.stranded && Boolean(item.providerOrderId) && ["FAILED", "CANCELLED"].includes(item.status) && !item.shippedAt;
   const address = item.order.shippingAddress || {};
   const button = (label: string, text: string, payload: Record<string, unknown>, success: string, tone = "bg-[#182443] text-white", confirm?: string) => <button type="button" disabled={Boolean(busy)} onClick={() => { if (confirm && !window.confirm(confirm)) return; void act(label, payload, success); }} className={`inline-flex items-center gap-2 rounded-full px-4 py-2.5 text-xs font-black disabled:opacity-50 ${tone}`}>{busy === label && <Spinner size={13} />}{text}</button>;
 
@@ -154,13 +155,15 @@ function Detail({ item, mode, busy, onClose, act, onToast }: { item: Fulfillment
         <dt className="font-black text-[#9297a4]">Sent / synced</dt><dd>{date(item.submittedAt)} / {date(item.lastSyncedAt)}</dd>
       </dl>
       {item.lastError && <p role="alert" className="mt-4 rounded-xl bg-[#fff0e8] p-3 text-xs font-bold text-[#c94758]">{item.lastError}</p>}
+      {item.stranded && <div className="mt-4 rounded-xl bg-[#fff6e0] p-3 text-xs text-[#8a5a00]"><p className="font-black">The customer paid for this order, but a test environment holds its print order.</p><p className="mt-1">The live site cannot send, resend or refresh it until you take it over. Taking it over sends nothing and does not touch the payment; it is refused if {podProviderLabel(item.provider)} could still produce the old order.</p></div>}
 
       <div className="mt-5 flex flex-wrap gap-2">
+        {item.stranded && button("take-over", "Take over on the live site", { action: "take_over", id: item.id }, "Taken over: check the print files, then send it", "bg-[#ee5264] text-white", `Move the print order of ${item.order.number} to the live site? Nothing is sent to ${podProviderLabel(item.provider)} yet.`)}
         {canSend && button("send", item.status === "FAILED" ? "Retry now" : onlyWarnings && item.status === "NEEDS_ATTENTION" ? "Send anyway" : "Send to print shop", { action: "submit", id: item.id, allowWarnings: onlyWarnings }, "Sent to the print shop", "bg-[#ee5264] text-white", mode === "live" ? "This creates a real, paid order at the print shop. Continue?" : undefined)}
         {canResend && button("resend", "Resend as new order", { action: "resend", id: item.id }, "Resent to the print shop as a new order", "bg-[#ee5264] text-white", `${podProviderLabel(item.provider)} did not produce order ${item.providerOrderId}. Make the print files again and send a NEW ${mode === "live" ? "real, paid " : "test "}order to ${podProviderLabel(item.provider)}? The previous order is checked first and must be cancelled there. The customer is not charged again.`)}
-        {["NEEDS_ATTENTION", "READY", "FAILED"].includes(item.status) && !item.providerOrderId && button("recheck", "Check again", { action: "recheck", id: item.id }, "Checked again", "border border-[#dfd3cc] text-[#182443]")}
-        {item.providerOrderId && !["CANCELLED"].includes(item.status) && button("sync", "Refresh status & tracking", { action: "sync", id: item.id }, "Status and tracking refreshed from the print shop", "border border-[#dfd3cc] text-[#182443]")}
-        {["NEEDS_ATTENTION", "READY", "FAILED", "SUBMITTED", "IN_PRODUCTION"].includes(item.status) && button("cancel", "Cancel print order", { action: "cancel", id: item.id }, "Print order cancelled", "border border-[#f3c6c2] text-[#c94758]", item.providerOrderId ? `Cancel this order at ${podProviderLabel(item.provider)}? It only works before production starts. The customer's payment is not refunded automatically.` : "Cancel this print order? It will never be sent to the print shop.")}
+        {!item.stranded && ["NEEDS_ATTENTION", "READY", "FAILED"].includes(item.status) && !item.providerOrderId && button("recheck", "Check again", { action: "recheck", id: item.id }, "Checked again", "border border-[#dfd3cc] text-[#182443]")}
+        {!item.stranded && item.providerOrderId && !["CANCELLED"].includes(item.status) && button("sync", "Refresh status & tracking", { action: "sync", id: item.id }, "Status and tracking refreshed from the print shop", "border border-[#dfd3cc] text-[#182443]")}
+        {!item.stranded && ["NEEDS_ATTENTION", "READY", "FAILED", "SUBMITTED", "IN_PRODUCTION"].includes(item.status) && button("cancel", "Cancel print order", { action: "cancel", id: item.id }, "Print order cancelled", "border border-[#f3c6c2] text-[#c94758]", item.providerOrderId ? `Cancel this order at ${podProviderLabel(item.provider)}? It only works before production starts. The customer's payment is not refunded automatically.` : "Cancel this print order? It will never be sent to the print shop.")}
       </div>
 
       <Shipments tracking={item.tracking} items={item.items} />
@@ -172,7 +175,7 @@ function Detail({ item, mode, busy, onClose, act, onToast }: { item: Fulfillment
         <CustomerDesign item={line} />
         {line.podIssues.map((issue, index) => <p key={index} className={`mt-2 rounded-lg px-2.5 py-1.5 text-[11px] font-bold ${issue.severity === "blocker" ? "bg-[#fff0e8] text-[#c94758]" : issue.severity === "warning" ? "bg-[#fff6e0] text-[#8a5a00]" : "bg-[#f3f4f6] text-[#59627b]"}`}>{issue.severity === "blocker" ? "Blocks sending: " : issue.severity === "warning" ? "Held — check: " : "Note (sent automatically): "}{issue.message}</p>)}
         {line.podArtwork.length > 0 && !line.podArtwork.some((slot) => slot.original || slot.references?.length) && <CustomerPhotos item={line} />}
-        {line.podArtwork.filter((slot) => slot.kind !== "calendar").map((slot, index) => <ArtworkSlot key={index} slot={slot} item={line} editable={["NEEDS_ATTENTION", "READY", "FAILED"].includes(item.status)} busy={busy} act={act} onToast={onToast} />)}
+        {line.podArtwork.map((slot, index) => <ArtworkSlot key={index} slot={slot} item={line} editable={!item.stranded && ["NEEDS_ATTENTION", "READY", "FAILED"].includes(item.status)} busy={busy} act={act} onToast={onToast} />)}
       </div>)}
 
       <p className="mt-6 rounded-xl bg-[#fafbfc] p-3 text-[11px] text-[#737b90]">The status and tracking come from the print shop automatically (its notifications, a scheduled check, and a refresh whenever this page is opened). They cannot be changed by hand.</p>
@@ -256,10 +259,12 @@ function ArtworkSlot({ slot, item, editable, busy, act, onToast }: { slot: Slot;
     } finally { setRendering(false); }
   };
   const size = requiredSize(slot);
+  const calendar = slot.kind === "calendar";
   // Card and photo print files are made automatically from the customer's design; only products
   // with no automatic file take a file from the admin. Older slots have no kind.
-  const manual = slot.kind ? slot.kind === "admin" : !slot.fit && !slot.references?.length;
-  const checked = slot.verified ? `${slot.verified.width} × ${slot.verified.height} px${slot.width && slot.fit !== "aspect" && slot.verified.width === slot.width && slot.verified.height === slot.height ? " ✓" : ""}` : slot.url ? "size not checked" : undefined;
+  // A calendar PDF is made automatically too, but a corrected one can be attached (it must pass the same checks).
+  const manual = slot.kind ? slot.kind === "admin" || calendar : !slot.fit && !slot.references?.length;
+  const checked = slot.verified ? `${slot.verified.width} × ${slot.verified.height} px${slot.width && slot.fit !== "aspect" && slot.verified.width === slot.width && slot.verified.height === slot.height ? " ✓" : ""}` : calendar ? undefined : slot.url ? "size not checked" : undefined;
   return <div className="mt-3 rounded-xl bg-[#fafbfc] p-3 text-[11px]">
     <p className="font-black">Print file{slot.unit ? ` ${slot.unit + 1}` : ""} · {slot.area}</p>
     {size && <p className="mt-0.5 text-[#737b90]">Required by the print shop: {size}</p>}
@@ -277,10 +282,10 @@ function ArtworkSlot({ slot, item, editable, busy, act, onToast }: { slot: Slot;
     </div>}
     {editable && manual && <div className="mt-3 flex flex-wrap items-center gap-2">
       <button type="button" disabled={uploading || Boolean(busy)} onClick={() => fileRef.current?.click()} className="rounded-full bg-[#182443] px-3 py-1.5 font-black text-white disabled:opacity-50">{uploading || busy === label ? "Saving…" : slot.url ? "Replace file" : "Upload file"}</button>
-      <input ref={fileRef} type="file" accept="image/jpeg,image/png,application/pdf" className="hidden" onChange={(event) => { const file = event.target.files?.[0]; event.target.value = ""; if (file) void upload(file); }} />
+      <input ref={fileRef} type="file" accept={calendar ? "application/pdf" : "image/jpeg,image/png,application/pdf"} className="hidden" onChange={(event) => { const file = event.target.files?.[0]; event.target.value = ""; if (file) void upload(file); }} />
       <input value={url} onChange={(event) => setUrl(event.target.value)} placeholder="or paste an https:// link" className="min-w-[180px] flex-1 rounded-full border border-[#e4e7ee] px-3 py-1.5" aria-label="Print file link" />
       <button type="button" disabled={!url.trim() || Boolean(busy)} onClick={() => void attach(url.trim()).then(() => setUrl(""))} className="rounded-full border border-[#dfd3cc] px-3 py-1.5 font-black disabled:opacity-50">Use link</button>
-      {slot.source === "admin" && slot.original && <button type="button" disabled={Boolean(busy)} onClick={() => { if (window.confirm("Remove the attached file and render the print file again from the customer's design?")) void act(`reset-${label}`, { action: "reset", itemId: item.id, unit: slot.unit, area: slot.area }, "Print file rendered from the customer's design"); }} className="rounded-full border border-[#dfd3cc] px-3 py-1.5 font-black disabled:opacity-50">Use customer&apos;s design</button>}
+      {slot.source === "admin" && (slot.original || calendar) && <button type="button" disabled={Boolean(busy)} onClick={() => { if (window.confirm("Remove the attached file and render the print file again from the customer's design?")) void act(`reset-${label}`, { action: "reset", itemId: item.id, unit: slot.unit, area: slot.area }, "Print file rendered from the customer's design"); }} className="rounded-full border border-[#dfd3cc] px-3 py-1.5 font-black disabled:opacity-50">Use customer&apos;s design</button>}
     </div>}
   </div>;
 }

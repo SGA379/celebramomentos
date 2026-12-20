@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireAdmin } from "@/lib/server/auth";
-import { bundleInclude, checkBundleInput, parseBundleInput, revalidateBundlePages, toBundleView, uniqueBundleSlug } from "@/lib/server/bundles";
+import { bundleInclude, bundleViews, checkBundleInput, parseBundleInput, revalidateBundlePages, uniqueBundleSlug } from "@/lib/server/bundles";
 import { handleApiError } from "@/lib/server/http";
 import { prisma } from "@/lib/server/prisma";
 
@@ -12,8 +12,7 @@ export async function GET() {
   if (error) return error;
   try {
     const rows = await prisma.bundle.findMany({ include: bundleInclude, orderBy: { createdAt: "desc" } });
-    const now = new Date();
-    return NextResponse.json({ bundles: rows.map((row) => toBundleView(row, now)) });
+    return NextResponse.json({ bundles: await bundleViews(rows) });
   } catch (reason) {
     return handleApiError(reason);
   }
@@ -35,7 +34,7 @@ export async function POST(request: NextRequest) {
       return bundle;
     });
     revalidateBundlePages(created.slug);
-    return NextResponse.json({ bundle: toBundleView(created) }, { status: 201 });
+    return NextResponse.json({ bundle: (await bundleViews([created]))[0] }, { status: 201 });
   } catch (reason) {
     return handleApiError(reason);
   }

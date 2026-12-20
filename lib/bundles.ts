@@ -26,6 +26,9 @@ export type BundleLine = {
   productId: string | null;
   variantId: string | null;
   unitPriceCents: number;
+  // What each unit costs above the version the pack includes (a card in a dearer size than the standard one).
+  // It is paid on top of the pack price, so the saving stays the one the pack promises.
+  extraUnitCents?: number;
   bundle?: BundleRef | null;
 };
 
@@ -98,7 +101,8 @@ export function priceBundles(lines: BundleLine[], available: Map<string, BundleD
     }
     if (strangers || wrong || missing) { result.push({ ...base, bundleCents: regularCents, savingsCents: 0, complete: false, issue: strangers || wrong ? "mismatch" : "missing" }); continue; }
 
-    const { bundleCents, savingsCents } = bundleSavings(regularCents, definition.priceCents);
+    const extraCents = members.reduce((sum, line) => sum + (line.extraUnitCents ?? 0) * line.quantity, 0);
+    const { bundleCents, savingsCents } = bundleSavings(regularCents, definition.priceCents + extraCents);
     result.push({ ...base, bundleCents, savingsCents, complete: true, issue: null });
   }
 

@@ -4,6 +4,7 @@ import type { BundleRef } from "./bundles";
 import { configureStore, createSlice, Middleware, PayloadAction } from "@reduxjs/toolkit";
 import { CARD_SIZE_IDS, DEFAULT_CARD_SIZE, DELIVERY_METHOD, resolveFrameId, type CardSize, type DeliveryMethod, type DesignCategoryId, type RecipientMode } from "./data";
 import type { ImageCrop, MugCrops } from "./crop";
+import type { PhotoFrame } from "./photo-frame";
 import type { StudioProductKind } from "./products";
 import { defaultEmojiPosition, type EmojiElement, type EmojiPosition, type EmojiTone } from "./emojis";
 import { enqueueCartMutation, isCartSyncReady } from "./cart-sync";
@@ -75,6 +76,9 @@ export type CatalogSelection = {
   crop?: ImageCrop | null;
   // New mug customizations keep independent framing for the front and back images.
   mugCrops?: MugCrops | null;
+  // Calendars: how each photo sits in its frame, in the order of `photos` (cover last). Used for the preview and
+  // for the print file (lib/photo-frame.ts); missing for calendars designed before photos could be placed.
+  photoFrames?: (PhotoFrame | null)[];
   priceCents: number;
   // Set by the server for fulfilment: the print shop and its SKU for the chosen size.
   provider?: string | null;

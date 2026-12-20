@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireAdmin } from "@/lib/server/auth";
-import { bundleInclude, checkBundleInput, parseBundleInput, revalidateBundlePages, toBundleView } from "@/lib/server/bundles";
+import { bundleInclude, bundleViews, checkBundleInput, parseBundleInput, revalidateBundlePages } from "@/lib/server/bundles";
 import { handleApiError, jsonError } from "@/lib/server/http";
 import { prisma } from "@/lib/server/prisma";
 
@@ -37,7 +37,7 @@ export async function PUT(request: NextRequest, { params }: { params: { id: stri
       return bundle;
     });
     revalidateBundlePages(updated.slug);
-    return NextResponse.json({ bundle: toBundleView(updated) });
+    return NextResponse.json({ bundle: (await bundleViews([updated]))[0] });
   } catch (reason) {
     return handleApiError(reason);
   }

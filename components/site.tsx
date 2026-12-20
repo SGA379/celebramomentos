@@ -211,6 +211,11 @@ function ProductsMegaMenu({ active = false }: { active?: boolean }) {
       href: "/mugs",
       desc: tx("Taza de cerámica con tu foto", "Caneca de cerâmica com a tua foto"),
     },
+    {
+      name: "Ofertas",
+      href: "/bundles",
+      desc: tx("Packs a un precio especial", "Packs a um preço especial"),
+    },
   ];
 
   return (
@@ -388,6 +393,7 @@ export function SiteHeader({ active = "" }: { active?: string }) {
                     <Link href="/magnets" onClick={() => setMobileMenu(false)} className="block py-1 font-bold text-[#182443] hover:text-[#ee5264]">{es ? "Imanes" : "Ímanes"}</Link>
                     <Link href="/phone-cases" onClick={() => setMobileMenu(false)} className="block py-1 font-bold text-[#182443] hover:text-[#ee5264]">{es ? "Fundas Móvil" : "Capas de telemóvel"}</Link>
                     <Link href="/mugs" onClick={() => setMobileMenu(false)} className="block py-1 font-bold text-[#182443] hover:text-[#ee5264]">{es ? "Tazas" : "Canecas"}</Link>
+                    <Link href="/bundles" onClick={() => setMobileMenu(false)} className="block py-1 font-bold text-[#ee5264]">Ofertas</Link>
                   </div>
                 )}
               </div>

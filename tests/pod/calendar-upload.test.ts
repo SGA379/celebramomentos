@@ -94,7 +94,7 @@ describe("the whole calendar pipeline with failures injected", () => {
       if (url.includes("api.cloudinary.com")) { uploaded = new Uint8Array(await ((init!.body as FormData).get("file") as Blob).arrayBuffer()); return stored(uploaded); }
       return deliver(uploaded!);
     }));
-    return { result: renderCalendarFile({ orderId: "o1", itemId: "item", unit: 0, area: "default", photos: [...Array(11).fill(null), "https://res.cloudinary.com/demo/image/upload/v1/jan.jpg"], cover: null, year: 2027, language: "es", pageMm: { width: 148, height: 210 } }), uploaded: () => uploaded, photoCalls: () => photoCalls };
+    return { result: renderCalendarFile({ orderId: "o1", itemId: "item", unit: 0, area: "default", photos: [...Array(11).fill(null), "https://res.cloudinary.com/demo/image/upload/v1/jan.jpg"], cover: null, sizes: { "https://res.cloudinary.com/demo/image/upload/v1/jan.jpg": { width: 3000, height: 2000 } }, year: 2027, language: "es", pageMm: { width: 148, height: 210 } }), uploaded: () => uploaded, photoCalls: () => photoCalls };
   }
 
   it("makes, checks, uploads and verifies the file, retrying a failed photo download", async () => {
@@ -103,7 +103,7 @@ describe("the whole calendar pipeline with failures injected", () => {
     expect(pipeline.photoCalls()).toBe(3); // December photo: failed once, then fetched; cover: same photo, fetched once
     expect(result).toMatchObject({ pages: 14, dpi: 300, quality: 75, optimizationAttempts: 1, bytes: pipeline.uploaded()!.byteLength, md5: md5(pipeline.uploaded()!) });
     expect(Buffer.from(pipeline.uploaded()!.subarray(0, 8)).toString("latin1")).toBe("%PDF-1.6");
-    expect(upsert.mock.calls[0][0].create.metadata).toMatchObject({ pdfVersion: 4, md5: md5(pipeline.uploaded()!), uploadAttempts: 1, dpi: 300, quality: 75 });
+    expect(upsert.mock.calls[0][0].create.metadata).toMatchObject({ pdfVersion: 5, md5: md5(pipeline.uploaded()!), uploadAttempts: 1, dpi: 300, quality: 75 });
   }, 60_000);
 
   it("refuses a stored file that is not the one made (and saves nothing)", async () => {

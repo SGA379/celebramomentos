@@ -1,0 +1,98 @@
+"use client";
+
+import { useRef } from "react";
+import { DEFAULT_PLACEMENT, coverZoom, maxZoom, movePhoto, placePhoto, viewZoom, zoomPhoto, type PhotoPlacement } from "@/lib/photo-frame";
+
+type Size = { width: number; height: number };
+
+const percent = (value: number, total: number) => `${(value / total) * 100}%`;
+// One press of an arrow key moves the photo by this part of the frame; one press of + or − zooms by this much.
+const KEY_STEP = 0.02;
+const ZOOM_STEP = 1.1;
+
+// A calendar photo in its frame, placed by lib/photo-frame.ts exactly as the print file places it. The frame has
+// the shape of the printed one and the same panel colour (lib/pod/calendar-pdf.ts PANEL) where the photo does not
+// reach. With onChange the photo can be dragged, pinched, or moved with the keyboard.
+export function CalendarPhotoFrame({ src, photo, frame, placement, onChange, alt, help }: { src: string; photo: Size | null; frame: Size; placement: PhotoPlacement; onChange?: (placement: PhotoPlacement) => void; alt: string; help?: string }) {
+  const box = useRef<HTMLDivElement>(null);
+  const pointers = useRef(new Map<number, { x: number; y: number }>());
+  // Where the gesture began. It starts again whenever a finger is added or lifted.
+  const start = useRef<{ placement: PhotoPlacement; zoom: number; x: number; y: number; distance: number } | null>(null);
+  const editable = Boolean(onChange && photo);
+  const drawn = photo ? placePhoto(photo, frame, placement).drawn : null;
+
+  const gesture = () => {
+    const points = Array.from(pointers.current.values());
+    const [a, b = a] = points;
+    return { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, distance: Math.hypot(a.x - b.x, a.y - b.y) };
+  };
+  const begin = () => { start.current = photo && pointers.current.size ? { placement, zoom: viewZoom(photo, frame, placement), ...gesture() } : null; };
+  const move = (event: React.PointerEvent<HTMLDivElement>) => {
+    const from = start.current;
+    const width = box.current?.getBoundingClientRect().width;
+    if (!onChange || !photo || !from || !width || !pointers.current.has(event.pointerId)) return;
+    pointers.current.set(event.pointerId, { x: event.clientX, y: event.clientY });
+    const now = gesture();
+    const zoomed = from.distance > 0 && now.distance > 0 ? zoomPhoto(photo, frame, from.placement, from.zoom * (now.distance / from.distance)) : from.placement;
+    const unitsPerPixel = frame.width / width;
+    onChange(movePhoto(photo, frame, zoomed, (now.x - from.x) * unitsPerPixel, (now.y - from.y) * unitsPerPixel));
+  };
+  const end = (event: React.PointerEvent<HTMLDivElement>) => { if (pointers.current.delete(event.pointerId)) begin(); };
+  const press = (event: React.KeyboardEvent<HTMLDivElement>) => {
+    if (!onChange || !photo) return;
+    const step: Record<string, [number, number]> = { ArrowLeft: [-KEY_STEP, 0], ArrowRight: [KEY_STEP, 0], ArrowUp: [0, -KEY_STEP], ArrowDown: [0, KEY_STEP] };
+    const zoom = event.key === "+" || event.key === "=" ? ZOOM_STEP : event.key === "-" ? 1 / ZOOM_STEP : null;
+    if (!step[event.key] && !zoom) return;
+    event.preventDefault();
+    onChange(zoom ? zoomPhoto(photo, frame, placement, viewZoom(photo, frame, placement) * zoom) : movePhoto(photo, frame, placement, step[event.key][0] * frame.width, step[event.key][1] * frame.height));
+  };
+
+  return <div
+    ref={box}
+    data-testid="calendar-photo-frame"
+    style={{ aspectRatio: `${frame.width} / ${frame.height}` }}
+    className={`relative w-full overflow-hidden bg-[#f6efe9] ${editable ? "focus-ring cursor-grab touch-none active:cursor-grabbing" : ""}`}
+    {...(editable ? { tabIndex: 0, role: "group", "aria-label": help } : {})}
+    onPointerDown={(event) => { if (!editable) return; event.currentTarget.setPointerCapture(event.pointerId); pointers.current.set(event.pointerId, { x: event.clientX, y: event.clientY }); begin(); }}
+    onPointerMove={move}
+    onPointerUp={end}
+    onPointerCancel={end}
+    onKeyDown={press}
+  >
+    {/* White behind the photo: a transparent PNG is printed on white. Until its size is known it is shown whole. */}
+    {/* eslint-disable-next-line @next/next/no-img-element */}
+    <img
+      src={src}
+      alt={alt}
+      draggable={false}
+      className={`select-none ${drawn ? "bg-white" : ""}`}
+      style={drawn ? { position: "absolute", maxWidth: "none", width: percent(drawn.width, frame.width), height: percent(drawn.height, frame.height), left: percent(drawn.x, frame.width), top: percent(drawn.y, frame.height) } : { position: "absolute", inset: 0, width: "100%", height: "100%", objectFit: "contain" }}
+    />
+  </div>;
+}
+
+// Zoom, "fill the frame" and "whole photo" for the photo being placed. Left out of the captured preview
+// (lib/capture-preview.ts).
+export function CalendarPhotoControls({ photo, frame, placement, onChange, es }: { photo: Size; frame: Size; placement: PhotoPlacement; onChange: (placement: PhotoPlacement) => void; es: boolean }) {
+  const zoom = viewZoom(photo, frame, placement);
+  const limit = maxZoom(photo, frame);
+  const fill = coverZoom(photo, frame);
+  const placed = placePhoto(photo, frame, placement);
+  const to = (value: number) => onChange(zoomPhoto(photo, frame, placement, value));
+  const round = "focus-ring flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-[#dfd3cc] bg-white text-lg font-black text-[#182443] transition hover:border-[#ee5264] disabled:opacity-40";
+  const pill = "focus-ring rounded-full border border-[#dfd3cc] bg-white px-3.5 py-2 text-[11px] font-black text-[#182443] transition hover:border-[#ee5264] disabled:opacity-40";
+  const untouched = placement.fit === "contain" && placement.zoom === 1 && placement.x === 0.5 && placement.y === 0.5;
+  return <div data-preview-exclude className="mb-4 rounded-2xl bg-white/80 p-3.5">
+    <div className="flex items-center gap-3">
+      <button type="button" className={round} onClick={() => to(zoom / ZOOM_STEP)} disabled={zoom <= 1} aria-label={es ? "Alejar" : "Diminuir zoom"}>−</button>
+      {/* Logarithmic, so each part of the slider enlarges the photo by the same proportion. */}
+      <input type="range" min={0} max={1000} step={1} value={limit > 1 ? Math.round((Math.log(zoom) / Math.log(limit)) * 1000) : 0} onChange={(event) => to(limit ** (Number(event.target.value) / 1000))} aria-label={es ? "Zoom de la foto" : "Zoom da foto"} aria-valuetext={`${Math.round(zoom * 100)} %`} className="w-full accent-[#ee5264]" />
+      <button type="button" className={round} onClick={() => to(zoom * ZOOM_STEP)} disabled={zoom >= limit} aria-label={es ? "Acercar" : "Aumentar zoom"}>+</button>
+    </div>
+    <div className="mt-3 flex flex-wrap justify-center gap-2">
+      <button type="button" className={pill} onClick={() => onChange(DEFAULT_PLACEMENT)} disabled={untouched}>{es ? "Restablecer (foto completa)" : "Repor (foto completa)"}</button>
+      <button type="button" className={pill} onClick={() => onChange({ ...zoomPhoto(photo, frame, placement, fill), fit: "cover", zoom: 1 })} disabled={placed.fillsFrame && Math.abs(zoom - fill) < 1e-6}>{es ? "Rellenar el marco" : "Preencher a moldura"}</button>
+    </div>
+    <p className="mt-2.5 text-center text-[11px] leading-5 text-[#737b90]">{placed.wholePhoto ? (es ? "Tu foto se imprime completa. Arrástrala o usa el zoom para colocarla a tu gusto." : "A tua foto é impressa completa. Arrasta-a ou usa o zoom para a colocares ao teu gosto.") : (es ? "Lo que queda fuera del marco no se imprime. Arrastra la foto para elegir qué se ve." : "O que fica fora da moldura não é impresso. Arrasta a foto para escolheres o que se vê.")}</p>
+  </div>;
+}

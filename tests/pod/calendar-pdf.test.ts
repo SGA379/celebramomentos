@@ -8,7 +8,7 @@ import { formatPreflightReport, iccProfiles, parseToUnicode, readIccProfile, tru
 // print-files.ts (calendarPrintPixels) imports the database client and image storage; neither is used here.
 vi.mock("@/lib/server/prisma", () => ({ prisma: {} }));
 vi.mock("@/lib/server/cloudinary", () => ({ cloudinaryObjectKey: vi.fn(), uploadFileToCloudinary: vi.fn(), uploadRemoteImageToCloudinary: vi.fn() }));
-import { calendarPhotoUrl, calendarPrintPixels } from "@/lib/pod/print-files";
+import { calendarPhotoUrl, calendarPrintPixels, placeCalendarPhoto } from "@/lib/pod/print-files";
 
 const A4 = { width: 210, height: 297 };
 const jpeg = new Uint8Array(readFileSync("public/images/magnet-photo-8.jpg"));
@@ -122,7 +122,7 @@ describe("calendar PDF: Gelato's PDF requirements (PDF/X-4, GRACoL 2006)", () =>
     const bytes = await buildCalendarPdf({ page: A5, year: 2027, language: "pt", monthPhotos: Array(12).fill(withIcc(month)), coverPhoto: withIcc(cover) });
     const { checks } = await calendarPreflight(bytes, A5, undefined, { year: 2027, language: "pt" });
     expect(checks.filter((check) => check.status !== "PASS"), formatPreflightReport(checks)).toEqual([]);
-    expect(checks.map((check) => check.id)).toEqual(["pdf", "no-password", "pdfx-version-header", "pdfx-identification", "pdfx-metadata", "output-intent", "structure", "no-interactive", "no-layers", "page-count", "page-size", "bleed-box", "trim-box", "safe-area", "image-resolution", "fonts-embedded", "font-names", "font-size", "colour", "no-transparency", "glyphs", "page-order", "pdfx-graphics-state", "file-size"]);
+    expect(checks.map((check) => check.id)).toEqual(["pdf", "no-password", "pdfx-version-header", "pdfx-identification", "pdfx-metadata", "output-intent", "structure", "no-interactive", "no-layers", "page-count", "page-size", "bleed-box", "trim-box", "safe-area", "image-resolution", "images-intact", "fonts-embedded", "font-names", "font-size", "colour", "no-transparency", "glyphs", "page-order", "pdfx-graphics-state", "file-size"]);
     await expect(validateCalendarPdf(bytes, A5)).resolves.toMatchObject({ pages: 14, fonts: 3, images: 13 });
   });
 
@@ -174,7 +174,10 @@ describe("calendar PDF: Gelato's PDF requirements (PDF/X-4, GRACoL 2006)", () =>
     }
     // Rounding to the nearest pixel would give 300.04 dpi on A4; the print file rounds down.
     expect(boxPixels(calendarLayout(A4).month).width / (calendarLayout(A4).month.width / 25.4)).toBeGreaterThan(300);
-    expect(calendarPhotoUrl("https://res.cloudinary.com/x/image/upload/v1/a.jpg", calendarLayout(A4).month, { dpi: 300, quality: 75 })).toBe("https://res.cloudinary.com/x/image/upload/c_fill,g_center,w_2182,h_1322,q_75,f_jpg,cs_srgb/v1/a.jpg");
+    // A photo of the frame's own shape fills it at exactly that size. Never c_fill / g_center: that cut heads off.
+    const month = calendarLayout(A4).month;
+    const photo = { width: month.width * 20, height: month.height * 20 };
+    expect(calendarPhotoUrl("https://res.cloudinary.com/x/image/upload/v1/a.jpg", placeCalendarPhoto(photo, month, null), { dpi: 300, quality: 75 })).toBe("https://res.cloudinary.com/x/image/upload/c_scale,w_2182,h_1322,b_white,q_75,f_jpg,cs_srgb/v1/a.jpg");
   });
 
   it("embeds the photos as sRGB (ICCBased) and colour-manages the design colours through DefaultRGB", async () => {

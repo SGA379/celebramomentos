@@ -1,9 +1,12 @@
 // The print file of a wall calendar (Gelato): ONE PDF of 14 pages in reading order — cover, January …
 // December, back — with the trim layout kept inside a 4 mm bleed on every side. The caller fetches the
-// photos (already cut to the photo boxes' shape) and stores the result. Server only (reads the font files).
+// photos (already cut to the part that shows, lib/photo-frame.ts) and stores the result. Server only (reads the
+// font files).
 //
 // The month pages repeat what the customer saw in the studio (components/product-studio.tsx,
 // CalendarStudio): the month's photo on top, the month name and year under it, then a Monday-first grid.
+// A photo keeps the position and zoom chosen in the studio; by default it is shown whole, and the part of its
+// frame it does not cover has the same soft panel colour as in the studio.
 // Nothing important sits near the edges (white margins, a deeper one at the top for the wire binding), so
 // the page prints correctly whether the shop trims or scales for bleed. A month without a photo gets a soft
 // panel with its name instead of an empty hole.
@@ -41,7 +44,8 @@ export const CALENDAR_BLEED_MM = 4;
 export const CALENDAR_MAX_BYTES = 10_485_760;
 // Bumped whenever the generated file changes in a way the print shop must receive: calendar PDFs made by
 // an older version are made again instead of being reused (see the signature in lib/pod/fulfillment.ts).
-export const CALENDAR_PDF_VERSION = 4;
+// 5: photos placed as in the studio (whole by default) instead of being cut to the middle.
+export const CALENDAR_PDF_VERSION = 5;
 // Gelato's safe area: content at least 4 mm inside the trim, 12 mm on the binding side (the wire at the top).
 export const CALENDAR_SAFE_MM = 4;
 export const CALENDAR_BINDING_SAFE_MM = 12;
@@ -116,15 +120,28 @@ const MUTED = rgb(146 / 255, 151 / 255, 164 / 255);
 
 type Fonts = { serif: PDFFont; sans: PDFFont; sansBold: PDFFont };
 
+// A JPEG of the visible part of a photo and where it goes: `at` is in mm from the page's trim corner, inside the
+// photo box of its page (lib/pod/print-files.ts placeCalendarPhoto). Plain bytes fill the whole box.
+export type CalendarPhoto = Uint8Array | { bytes: Uint8Array; at: Box };
+
 export type CalendarInput = {
   page: { width: number; height: number }; // trim/content size in mm
   year: number;
   language: CalendarLanguage;
-  // 12 JPEGs (January first) cut to layout.month's shape, or null for a month without a photo.
-  monthPhotos: (Uint8Array | null)[];
-  // A JPEG cut to layout.cover's shape, or null.
-  coverPhoto: Uint8Array | null;
+  // 12 photos (January first), or null for a month without a photo.
+  monthPhotos: (CalendarPhoto | null)[];
+  coverPhoto: CalendarPhoto | null;
 };
+
+// Where each page shows a photo, in page order (mm from the trim corner): what the preflight must find.
+export function calendarPageImages(input: Pick<CalendarInput, "page" | "monthPhotos" | "coverPhoto">): Box[][] {
+  const layout = calendarLayout(input.page);
+  const on = (photo: CalendarPhoto | null, box: Box) => (!photo ? [] : [photo instanceof Uint8Array ? box : photo.at]);
+  return [on(input.coverPhoto, layout.cover), ...input.monthPhotos.map((photo) => on(photo, layout.month)), []];
+}
+
+const within = (inner: Box, outer: Box) => inner.width > 0 && inner.height > 0 && inner.x >= outer.x - 0.01 && inner.y >= outer.y - 0.01 && inner.x + inner.width <= outer.x + outer.width + 0.01 && inner.y + inner.height <= outer.y + outer.height + 0.01;
+const sameBox = (a: Box, b: Box) => Math.abs(a.x - b.x) < 0.01 && Math.abs(a.y - b.y) < 0.01 && Math.abs(a.width - b.width) < 0.01 && Math.abs(a.height - b.height) < 0.01;
 
 export async function buildCalendarPdf(input: CalendarInput): Promise<Uint8Array> {
   if (input.monthPhotos.length !== 12) throw new Error("A calendar needs 12 month slots");
@@ -184,11 +201,14 @@ export async function buildCalendarPdf(input: CalendarInput): Promise<Uint8Array
     },
   });
 
-  const photo = async (page: PDFPage, box: Box, bytes: Uint8Array | null, label: string) => {
+  const photo = async (page: PDFPage, box: Box, source: CalendarPhoto | null, label: string) => {
     const draw = at(page);
-    if (bytes) {
+    if (source) {
+      const { bytes, at: place } = source instanceof Uint8Array ? { bytes: source, at: box } : source;
+      if (!within(place, box)) throw new Error("A calendar photo is placed outside its frame");
       const image = await imageFor(bytes);
-      page.drawImage(image, { x: (CALENDAR_BLEED_MM + box.x) * PT, y: (outputPage.height - CALENDAR_BLEED_MM - box.y - box.height) * PT, width: box.width * PT, height: box.height * PT });
+      if (!sameBox(place, box)) draw.rect(box);
+      page.drawImage(image, { x: (CALENDAR_BLEED_MM + place.x) * PT, y: (outputPage.height - CALENDAR_BLEED_MM - place.y - place.height) * PT, width: place.width * PT, height: place.height * PT });
       return;
     }
     draw.rect(box);
@@ -197,7 +217,7 @@ export async function buildCalendarPdf(input: CalendarInput): Promise<Uint8Array
 
   // ── Cover ──
   const cover = addPage();
-  // The caller cuts the customer's first photo to the cover's shape; without any photo the panel shows the year.
+  // The customer's cover photo, or else their first month photo; without any photo the panel shows the year.
   await photo(cover, layout.cover, input.coverPhoto, String(input.year));
   const coverText = at(cover);
   const below = layout.cover.y + layout.cover.height;
@@ -258,14 +278,17 @@ export function calendarPageText(year: number, language: CalendarLanguage) {
 }
 
 // Every requirement the print shop's preflight looks at, checked on the saved file (PASS / WARN / FAIL).
-// `content` (year and language) adds the page order check.
-export async function calendarPreflight(bytes: Uint8Array, trimPage: { width: number; height: number }, maxBytes = CALENDAR_MAX_BYTES, content?: { year: number; language: CalendarLanguage }) {
-  return preflightPdf(bytes, { pages: CALENDAR_PAGES, trimMm: trimPage, bleedMm: CALENDAR_BLEED_MM, safeMm: CALENDAR_SAFE_MM, bindingSafeMm: CALENDAR_BINDING_SAFE_MM, bindingEdge: "top", minDpi: CALENDAR_MIN_DPI, maxDpi: CALENDAR_MAX_DPI, minFontPt: 7, maxBytes, ...(content ? { pageText: calendarPageText(content.year, content.language) } : {}) });
+// `content` (year and language) adds the page order check; `content.images` (calendarPageImages) checks that every
+// photo is on its page, where the customer placed it.
+export type CalendarContent = { year: number; language: CalendarLanguage; images?: Box[][] };
+
+export async function calendarPreflight(bytes: Uint8Array, trimPage: { width: number; height: number }, maxBytes = CALENDAR_MAX_BYTES, content?: CalendarContent) {
+  return preflightPdf(bytes, { pages: CALENDAR_PAGES, trimMm: trimPage, bleedMm: CALENDAR_BLEED_MM, safeMm: CALENDAR_SAFE_MM, bindingSafeMm: CALENDAR_BINDING_SAFE_MM, bindingEdge: "top", minDpi: CALENDAR_MIN_DPI, maxDpi: CALENDAR_MAX_DPI, minFontPt: 7, maxBytes, ...(content ? { pageText: calendarPageText(content.year, content.language) } : {}), ...(content?.images ? { pageImages: content.images } : {}) });
 }
 
 // The last check before the file is stored and sent. Throws with the first failed requirement; a size
 // problem says "allows at most" (the caller then retries with smaller photos).
-export async function validateCalendarPdf(bytes: Uint8Array, trimPage: { width: number; height: number }, maxBytes = CALENDAR_MAX_BYTES, content?: { year: number; language: CalendarLanguage }) {
+export async function validateCalendarPdf(bytes: Uint8Array, trimPage: { width: number; height: number }, maxBytes = CALENDAR_MAX_BYTES, content?: CalendarContent) {
   const { checks } = await calendarPreflight(bytes, trimPage, maxBytes, content);
   const failed = checks.find((check) => check.status === "FAIL");
   if (failed) throw new Error(failed.detail);

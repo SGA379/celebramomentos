@@ -53,7 +53,7 @@ export default function ContactPage() {
     // A failed request used to throw inside handleSubmit and fail silently.
     const response = await fetch("/api/contact", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(data) }).catch(() => null);
     const body = response ? await response.json().catch(() => ({})) : {};
-    if (!response?.ok) { setSendError(body.error === "Validation failed" ? "Revisa los campos del formulario." : "No se pudo enviar el mensaje. Inténtalo de nuevo."); return; }
+    if (!response?.ok) { setSendError(body.error === "Validation failed" ? "Revisa los campos del formulario." : response?.status === 429 && body.error ? body.error : "No se pudo enviar el mensaje. Inténtalo de nuevo."); return; }
     setSentName(data.name.split(" ")[0]);
     setSent(true);
     reset({ name: data.name, email: data.email, subject: "", message: "" });

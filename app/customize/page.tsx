@@ -12,6 +12,8 @@ import { magazineHeadline, magazineSubheadline, magazineInsideLeft, magazineInsi
 import { LoadingButton, holdWhileNavigating } from "@/components/loading-button";
 import { PageIntro, Price, SiteFooter, SiteHeader, Toast } from "@/components/site";
 import { CARD_SIZES, DEFAULT_CARD_SIZE, cardSizeText, designCategories, frames, resolveFrame, templates } from "@/lib/data";
+import { PackBanner, packHref } from "@/components/pack-banner";
+import { useBundleMode } from "@/lib/bundle-mode";
 import { usePublicSettings } from "@/lib/public-settings";
 import { MAX_UPLOAD_MB, UPLOAD_ACCEPT, UPLOAD_FORMATS, prepareUpload } from "@/lib/image-guide";
 import { amountUntilFreeShippingCents, qualifiesForFreeShipping } from "@/lib/shipping";
@@ -80,6 +82,8 @@ export default function CustomizePage() {
   const [cardProduct, setCardProduct] = useState<{ id: string; name: string; priceCents: number } | null>(null);
   const [addingToCart, setAddingToCart] = useState(false);
   const { settings } = usePublicSettings();
+  // Opened from a promotional pack: this card is added for that pack, and its template is the pack's.
+  const pack = useBundleMode();
 
   // The step being edited is kept in the URL (?step=…), so a refresh or a shared link reopens the same
   // place. `restored` turns true once the URL has been applied; until then the URL is not rewritten.
@@ -291,8 +295,10 @@ export default function CustomizePage() {
       // No account needed: a guest's cart is kept in this browser and merged into their account if they sign
       // in later (components/cart-synchronizer.tsx); they can also pay as a guest (app/checkout/page.tsx).
       if (!editItemId) trackPixel("AddToCart", { content_ids: [selectedProductId || template.id], content_name: cardProduct?.name || template.name, content_type: "product", currency: "EUR", value: (cardProduct?.priceCents ?? Math.round(template.price * 100)) / 100, contents: [{ id: selectedProductId || template.id, quantity: 1 }] });
-      dispatch(saveCartItem({ id: editItemId || undefined, quantity: editItemId ? cart.items.find((item) => item.id === editItemId)?.quantity : undefined, productId: selectedProductId, productPriceCents: cardProduct?.priceCents ?? null, productName: cardProduct?.name ?? null, card: cart.card }));
-      router.push("/cart");
+      const editing = editItemId ? cart.items.find((item) => item.id === editItemId) : undefined;
+      const bundle = pack ? { id: pack.bundle.id, itemId: pack.item.id, instance: pack.instance, name: pack.bundle.name } : editing?.bundle ?? null;
+      dispatch(saveCartItem({ id: editItemId || undefined, quantity: pack ? pack.item.quantity : editing?.quantity, bundle, productId: selectedProductId, productPriceCents: cardProduct?.priceCents ?? null, productName: cardProduct?.name ?? null, card: cart.card }));
+      router.push(pack ? packHref(pack) : "/cart");
       // Stay busy (button disabled) while the cart page loads; restored if it never does.
       await holdWhileNavigating();
     } catch {
@@ -325,6 +331,7 @@ export default function CustomizePage() {
 
   const canNavigateTo = (targetStep: FlowStep) => {
     if (!chosenTemplateId && targetStep !== "template") return false;
+    if (pack && targetStep === "template") return false;
     return true;
   };
 
@@ -333,6 +340,7 @@ export default function CustomizePage() {
       <SiteHeader active="Diseños" />
       <main className="bg-white">
         <div className="container pb-24 pt-10">
+          {pack && <PackBanner pack={pack} es={!isPortuguese} />}
           {/* Progress bar */}
           <ol className="mx-auto mb-10 flex max-w-[840px] items-center" aria-label={tx("Progreso de personalización", "Progresso da personalização")}>
             {progressSteps.map((item, index) => {
@@ -389,7 +397,7 @@ export default function CustomizePage() {
             <FrameStep
               selectedId={chosenFrameId || cart.card.frameId}
               onSelect={chooseFrame}
-              onBack={() => setStep("template")}
+              onBack={() => (pack ? router.push(packHref(pack)) : setStep("template"))}
               onContinue={() => setStep("customize")}
               isPortuguese={isPortuguese}
             />
@@ -451,12 +459,12 @@ export default function CustomizePage() {
                         {activeSection === "inside-right" && tx("Cara 3: Interior Derecho", "Face 3: Interior Direito")}
                         {activeSection === "back" && tx("Cara 4: Contraportada", "Face 4: Contracapa")}
                       </h2>
-                      <button
+                      {(!pack || template.requiresFrame) && <button
                         onClick={() => setStep(template.requiresFrame ? "frame" : "template")}
                         className="mt-2 text-xs font-bold text-[#7c8191] underline underline-offset-4 hover:text-[#ee5264]"
                       >
-                        {tx("Cambiar", "Alterar")} {template.requiresFrame ? tx("marco o plantilla", "moldura ou modelo") : tx("plantilla", "modelo")}
-                      </button>
+                        {tx("Cambiar", "Alterar")} {pack ? tx("marco", "moldura") : template.requiresFrame ? tx("marco o plantilla", "moldura ou modelo") : tx("plantilla", "modelo")}
+                      </button>}
                     </div>
                     <button onClick={reset} className="text-xs font-bold text-[#7c8191] underline underline-offset-4 hover:text-[#ee5264]">
                       {tx("Restablecer", "Repor")}
