@@ -1174,7 +1174,7 @@ export default function Home({ homepageImages, bundles = [] }: { homepageImages:
           </div>
         </section>
 
-        <section id="reviews" className="bg-[#fff7f1] py-16 md:py-24">
+        <section id="reviews" className="bg-gradient-to-b from-[#fff7f1] via-[#fffaf7] to-[#fff7f1] py-16 md:py-24">
           <div className="container">
             <SectionHeading
               eyebrow={es ? "OPINIONES REALES" : "OPINIÕES REAIS"}
@@ -1182,12 +1182,80 @@ export default function Home({ homepageImages, bundles = [] }: { homepageImages:
             />
 
             <div className="mx-auto mt-10 max-w-[1180px]">
-              <div className="mb-4 flex justify-end gap-2">
+              <div
+                ref={reviewTrackRef}
+                role="region"
+                aria-roledescription={es ? "carrusel" : "carrossel"}
+                aria-label={es ? "Opiniones de clientes" : "Opiniões dos clientes"}
+                tabIndex={0}
+                className="focus-ring flex snap-x snap-mandatory gap-5 overflow-x-auto scroll-smooth rounded-[28px] pb-6 pt-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+              >
+              {reviews.map((review) => {
+                const t = es ? review.es : review.pt;
+                const pair = review.photos.length > 1;
+                return (
+                  <figure
+                    key={review.name}
+                    className="group flex w-[86%] shrink-0 snap-start flex-col overflow-hidden rounded-[28px] border border-[#eee0d8] bg-white shadow-[0_10px_30px_rgba(80,48,38,.07)] transition duration-300 hover:-translate-y-1 hover:shadow-[0_18px_44px_rgba(80,48,38,.13)] motion-reduce:transform-none md:w-[calc(50%_-_0.625rem)] lg:w-[calc(33.333%_-_0.834rem)]"
+                  >
+                    {/* Every card has the same frame, and every photo the same 3:4 shape. The photos are
+                        small files, so they sit inside the frame over a soft copy of themselves. */}
+                    <div className="relative h-[340px] shrink-0 overflow-hidden bg-[#f6ebe4]">
+                      <Image
+                        src={review.photos[0].src}
+                        alt=""
+                        aria-hidden="true"
+                        fill
+                        sizes="64px"
+                        className="scale-125 object-cover opacity-60 blur-2xl"
+                      />
+                      <div className="absolute inset-0 flex items-center justify-center gap-3 px-4 pb-5 pt-14">
+                        {review.photos.map((photo) => (
+                          <div
+                            key={photo.src}
+                            className={`relative aspect-[3/4] overflow-hidden rounded-2xl shadow-[0_14px_30px_rgba(40,24,20,.28)] ring-4 ring-white transition duration-500 group-hover:scale-[1.03] motion-reduce:transform-none ${pair ? "w-[calc(50%_-_0.375rem)] max-w-[176px]" : "h-full"}`}
+                          >
+                            <Image
+                              src={photo.src}
+                              alt={es ? photo.alt.es : photo.alt.pt}
+                              fill
+                              sizes="220px"
+                              className="object-cover"
+                            />
+                          </div>
+                        ))}
+                      </div>
+                      <span className="absolute left-4 top-4 rounded-full bg-white/90 px-3.5 py-1.5 text-[11px] font-black text-[#ee5264] shadow-sm backdrop-blur">
+                        {t.detail}
+                      </span>
+                    </div>
+
+                    <div className="flex flex-1 flex-col p-6 sm:p-7">
+                      <span className="text-[#ee5264]">
+                        <MomentIcon name="quote" size={26} />
+                      </span>
+                      <blockquote className="mt-4 text-[15px] leading-7 text-[#4f586e]">
+                        {t.quote}
+                      </blockquote>
+                      <figcaption className="mt-auto pt-6">
+                        <span className="flex items-center gap-3 border-t border-[#f0e4dc] pt-5">
+                          <span aria-hidden="true" className="serif flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-[#ff8a7a] to-[#ee5264] text-base font-bold text-white">
+                            {review.name.charAt(0)}
+                          </span>
+                          <span className="text-sm font-black text-[#182443]">{review.name}</span>
+                        </span>
+                      </figcaption>
+                    </div>
+                  </figure>
+                );
+              })}
+              </div>
+              <div className="mt-2 flex justify-center gap-3">
                 <button
                   type="button"
                   aria-label={es ? "Opiniones anteriores" : "Opiniões anteriores"}
                   onClick={() => moveReviewTrack(-1)}
-                  className="focus-ring flex h-10 w-10 items-center justify-center rounded-full border border-[#eadbd3] bg-white text-xl text-[#182443] transition hover:border-[#ee5264] hover:text-[#ee5264]"
+                  className="focus-ring flex h-12 w-12 items-center justify-center rounded-full border border-[#eadbd3] bg-white text-2xl text-[#182443] shadow-sm transition hover:border-[#182443] hover:bg-[#182443] hover:text-white"
                 >
                   <span aria-hidden="true">‹</span>
                 </button>
@@ -1195,54 +1263,10 @@ export default function Home({ homepageImages, bundles = [] }: { homepageImages:
                   type="button"
                   aria-label={es ? "Opiniones siguientes" : "Opiniões seguintes"}
                   onClick={() => moveReviewTrack(1)}
-                  className="focus-ring flex h-10 w-10 items-center justify-center rounded-full border border-[#eadbd3] bg-white text-xl text-[#182443] transition hover:border-[#ee5264] hover:text-[#ee5264]"
+                  className="focus-ring flex h-12 w-12 items-center justify-center rounded-full border border-[#eadbd3] bg-white text-2xl text-[#182443] shadow-sm transition hover:border-[#182443] hover:bg-[#182443] hover:text-white"
                 >
                   <span aria-hidden="true">›</span>
                 </button>
-              </div>
-              <div
-                ref={reviewTrackRef}
-                role="region"
-                aria-roledescription={es ? "carrusel" : "carrossel"}
-                aria-label={es ? "Opiniones de clientes" : "Opiniões dos clientes"}
-                tabIndex={0}
-                className="flex snap-x snap-mandatory gap-4 overflow-x-auto scroll-smooth pb-3"
-              >
-              {reviews.map((review) => {
-                const t = es ? review.es : review.pt;
-                return (
-                  <figure
-                    key={review.name}
-                    className="flex w-[88%] shrink-0 snap-start flex-col rounded-[20px] border border-[#eadbd3] bg-white p-6 shadow-[0_8px_24px_rgba(80,48,38,.07)] transition duration-300 hover:-translate-y-0.5 hover:shadow-[0_14px_32px_rgba(80,48,38,.12)] sm:p-7 md:w-[calc(50%_-_0.5rem)] lg:w-[calc(33.333%_-_0.667rem)]"
-                  >
-                    <figcaption className="flex items-center gap-3">
-                      <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[#fff0e8] text-[#ee5264]">
-                        <MomentIcon name="quote" size={16} />
-                      </span>
-                      <span className="text-sm font-black text-[#182443]">{review.name}</span>
-                    </figcaption>
-                    <blockquote className="mt-5 text-[15px] leading-7 text-[#4f586e]">
-                      {t.quote}
-                    </blockquote>
-                    <div className={`mt-5 grid gap-3 ${review.photos.length > 1 ? "grid-cols-2" : "grid-cols-1"}`}>
-                      {review.photos.map((photo) => (
-                        <Image
-                          key={photo.src}
-                          src={photo.src}
-                          alt={es ? photo.alt.es : photo.alt.pt}
-                          width={photo.width}
-                          height={photo.height}
-                          sizes="(max-width: 700px) 100vw, (max-width: 1024px) 50vw, 33vw"
-                          className="h-56 w-full rounded-xl border border-[#f0e4dc] bg-[#fffaf5] object-contain"
-                        />
-                      ))}
-                    </div>
-                    <div className="mt-auto border-t border-[#f0e4dc] pt-4 text-xs font-bold text-[#ee5264]">
-                      {t.detail}
-                    </div>
-                  </figure>
-                );
-              })}
               </div>
             </div>
 
