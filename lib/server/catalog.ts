@@ -1,6 +1,7 @@
 import type { Prisma } from "@prisma/client";
-import { CARD_SIZES, SHARE_DISCOUNT_CODE, templates } from "@/lib/data";
+import { CARD_SIZES, DEFAULT_CARD_SIZE, SHARE_DISCOUNT_CODE, templates } from "@/lib/data";
 import { normalizeCrop, normalizeMugCrops } from "@/lib/crop";
+import { normalizePhotoFrame } from "@/lib/photo-frame";
 import { PodApiError } from "@/lib/pod/http";
 import { unavailableCombination } from "@/lib/pod/catalog";
 import { linkedProductgroup, phoneModel, printeersCatalogReady } from "@/lib/pod/printeers/catalog";
@@ -104,8 +105,12 @@ async function resolveCatalogSelection(selection: CatalogSelection): Promise<Cat
   // A mug designed with the two-sided studio (it carries the framing of each side) is printed from two
   // independent images, so both must be there; a one-image mug is only an older cart line (no framing).
   if (selection.productKind === "MUG" && selection.mugCrops && !(photos[0] && photos[1])) throw new CatalogError("Sube una imagen para la parte frontal de la taza y otra para la trasera.", 400);
+  // Only calendars have framed photos. The key is left out otherwise, so every other cart line keeps the
+  // fingerprint it was saved with (lib/server/cart.ts).
+  const { photoFrames, ...chosenSelection } = selection;
   return {
-    ...selection,
+    ...chosenSelection,
+    ...(calendar && photoFrames ? { photoFrames: photos.map((photo, index) => (photo && photoFrames[index] ? normalizePhotoFrame(photoFrames[index]) : null)) } : {}),
     options,
     photos,
     priceCents,
@@ -155,6 +160,8 @@ export type ResolvedCartLine = {
   productName: string | null;
   // Cards: Prodigi SKU of the chosen card size.
   cardSizeSku: string | null;
+  // Cards: what the chosen size costs above the standard one (a pack includes the standard size).
+  cardSizeExtraCents?: number;
 };
 
 // Prices and validates a cart line from server-side data only; client snapshots are ignored.
@@ -180,7 +187,8 @@ export async function resolveCartLine(item: CartItem): Promise<ResolvedCartLine>
     baseCents = product.basePriceCents;
     productName = product.name;
   }
-  const sizeCents = (await getCardSizePrices())[size.id];
+  const sizePrices = await getCardSizePrices();
+  const sizeCents = sizePrices[size.id];
   return {
     unitPriceCents: baseCents + sizeCents,
     productId: item.productId || null,
@@ -189,6 +197,7 @@ export async function resolveCartLine(item: CartItem): Promise<ResolvedCartLine>
     productPriceCents: item.productId ? baseCents : null,
     productName,
     cardSizeSku: size.sku,
+    cardSizeExtraCents: sizeCents - sizePrices[DEFAULT_CARD_SIZE],
   };
 }
 

@@ -2,6 +2,7 @@ import { createHash, randomUUID } from "crypto";
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { requireAdmin, getCustomerSession, getGuestSession } from "@/lib/server/auth";
+import { countAttempt, tooManyAttempts } from "@/lib/server/attempt-limit";
 import { handleApiError, jsonError } from "@/lib/server/http";
 import { cloudinaryFolder, cloudinaryObjectKey, uploadImageToCloudinary } from "@/lib/server/cloudinary";
 import { prisma } from "@/lib/server/prisma";
@@ -56,6 +57,7 @@ export async function POST(request: NextRequest) {
       if (existing) return NextResponse.json({ asset: existing, reused: true });
     }
 
+    if (owner.startsWith("guest:") && (await countAttempt("guest-upload", request)).blocked) return tooManyAttempts("Too many photos were uploaded from this connection. Wait a few minutes and try again.");
     const uploaded = await uploadImageToCloudinary({ body, fileName: input.fileName, mimeType: input.mimeType, kind: input.kind, publicId });
     const data = { objectKey: cloudinaryObjectKey(uploaded.publicId), bucket: "cloudinary", url: uploaded.secureUrl, kind: input.kind, mimeType: input.mimeType, sizeBytes: uploaded.bytes, originalName: input.fileName, metadata: { provider: "cloudinary", publicId: uploaded.publicId, version: uploaded.version, assetId: uploaded.assetId, width: uploaded.width, height: uploaded.height } };
     // Upsert: two copies of the same retried request can finish together.

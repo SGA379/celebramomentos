@@ -73,6 +73,9 @@ export interface PodAdapter {
   submit(input: SubmissionInput): Promise<ProviderOrderState>;
   // Looks an order up by our reference, to recover from a submission whose outcome is unknown.
   findByReference(reference: string, mode: PodMode): Promise<ProviderOrderState | null>;
+  // Orders with any of these references the shop may still produce. Only for shops that accept several orders
+  // with one reference (Gelato), where one made by hand could be missed by looking at a single order id.
+  openOrders?(references: string[], mode: PodMode): Promise<ProviderOrderState[]>;
   fetchStatus(providerOrderId: string, mode: PodMode): Promise<ProviderOrderState | null>;
   // Cancels the order at the shop. Resolves with the order's state (CANCELLED) or throws a PodApiError
   // explaining why it cannot be cancelled (usually: already in production).

@@ -589,6 +589,9 @@ export default function Home({ homepageImages, bundles = [] }: { homepageImages:
           </div>
         </section>
 
+        {/* The packs on sale, part of the shop ("Tienda" in the menu opens the categories just above). */}
+        <BundlesSection bundles={bundles} />
+
         <section
           id="how"
           className="scroll-mt-28 border-y border-[#ebdfd6] bg-[#fff7f1] py-16 md:py-24"
@@ -1126,7 +1129,6 @@ export default function Home({ homepageImages, bundles = [] }: { homepageImages:
           </div>
         </section>
 
-        <BundlesSection bundles={bundles} />
         <section id="made-by-you" className="bg-[#fffaf5] py-16 md:py-24">
           <div className="container">
             <SectionHeading

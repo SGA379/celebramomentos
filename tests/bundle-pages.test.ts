@@ -25,9 +25,9 @@ const view = (overrides: Partial<BundleView> = {}): BundleView => ({
   id: B, slug: "special-gift-bundle", name: "Special Gift Bundle", description: "Un regalo completo", imageUrl: "https://img.test/pack.jpg", priceCents: 4500, status: "ACTIVE", startsAt: null, endsAt: null, createdAt: "2026-12-01T00:00:00.000Z",
   regularCents: 5600, savingsCents: 1100, savingsPercent: 20, onSale: true,
   items: [
-    { id: I_MUG, productId: MUG, variantId: MUG_V, quantity: 1, name: "Taza", kind: "MUG", path: "/mugs", variantName: "11 oz", image: "https://img.test/mug.jpg", imageAlt: null, unitPriceCents: 1500, available: true },
-    { id: I_ART, productId: ART, variantId: ART_V, quantity: 1, name: "Arte de pared", kind: "WALL_ART", path: "/wall-art", variantName: "20 x 25 cm", image: null, imageAlt: null, unitPriceCents: 2500, available: true },
-    { id: I_MAG, productId: MAG, variantId: null, quantity: 2, name: "Imanes", kind: "MAGNET", path: "/magnets", variantName: null, image: null, imageAlt: null, unitPriceCents: 800, available: true },
+    { id: I_MUG, productId: MUG, variantId: MUG_V, quantity: 1, name: "Taza", kind: "MUG", path: "/mugs", template: null, variantName: "11 oz", image: "https://img.test/mug.jpg", imageAlt: null, unitPriceCents: 1500, available: true },
+    { id: I_ART, productId: ART, variantId: ART_V, quantity: 1, name: "Arte de pared", kind: "WALL_ART", path: "/wall-art", template: null, variantName: "20 x 25 cm", image: null, imageAlt: null, unitPriceCents: 2500, available: true },
+    { id: I_MAG, productId: MAG, variantId: null, quantity: 2, name: "Imanes", kind: "MAGNET", path: "/magnets", template: null, variantName: null, image: null, imageAlt: null, unitPriceCents: 800, available: true },
   ],
   ...overrides,
 });
@@ -94,6 +94,13 @@ describe("a pack's page", () => {
       `/wall-art?product=${ART}&variant=${ART_V}&bundle=${B}&component=${I_ART}&instance=pack-aaaaaa`,
       `/magnets?product=${MAG}&bundle=${B}&component=${I_MAG}&instance=pack-aaaaaa`,
     ]);
+  });
+
+  it("opens a card in the card editor on the pack's template", () => {
+    window.history.replaceState(null, "", "/bundles/special-gift-bundle?instance=pack-aaaaaa");
+    const I_CARD = "cm0000000000000000000item4"; const CARD = "cm0000000000000000000crd01";
+    render(h(BundleBuilder, { bundle: view({ items: [{ id: I_CARD, productId: CARD, variantId: null, quantity: 1, name: "Tarjeta collage", kind: "POSTCARD", path: "/customize", template: "template-2", variantName: null, image: null, imageAlt: null, unitPriceCents: 890, available: true }] }) }));
+    expect(links().filter((href) => href.includes("bundle="))).toEqual([`/customize?product=${CARD}&template=template-2&bundle=${B}&component=${I_CARD}&instance=pack-aaaaaa`]);
   });
 
   it("starts a new copy of the pack in the address when it has none, and keeps it", () => {

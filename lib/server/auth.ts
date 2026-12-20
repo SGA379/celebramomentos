@@ -1,3 +1,4 @@
+import { randomUUID } from "crypto";
 import bcrypt from "bcryptjs";
 import { SignJWT, jwtVerify } from "jose";
 import { cookies } from "next/headers";
@@ -20,6 +21,17 @@ export async function hashPassword(password: string) {
 
 export async function verifyPassword(password: string, hash: string) {
   return bcrypt.compare(password, hash);
+}
+
+// Compares a password with an account's hash. Without an account (or without a password set) it still does the
+// same work against a hash nobody knows the password of, so the time of the answer does not reveal which
+// e-mail addresses have an account.
+let noAccountHash: Promise<string> | null = null;
+export async function passwordMatches(password: string, hash: string | null | undefined) {
+  if (hash) return verifyPassword(password, hash);
+  noAccountHash ??= hashPassword(randomUUID());
+  await verifyPassword(password, await noAccountHash);
+  return false;
 }
 
 export async function createAdminSession(adminId: string, authVersion: number) {

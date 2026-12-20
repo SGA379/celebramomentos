@@ -8,6 +8,7 @@ import { Icon } from "@/components/icons";
 import { LoadingButton } from "@/components/loading-button";
 import { BrandLoader } from "@/components/loading";
 import { clearSessionUser, getSessionUser, notifySessionChanged } from "@/lib/client-session";
+import { safeReturnTo } from "@/lib/safe-return";
 import { STAGE_LABEL, type OrderStage } from "@/lib/order-progress";
 import { PageIntro, Price, SiteFooter, SiteHeader, StatusBadge, Toast } from "@/components/site";
 
@@ -52,9 +53,7 @@ export default function AccountPage() {
   };
 
   useEffect(() => {
-    const requested = new URLSearchParams(window.location.search).get("returnTo");
-    // Only allow same-site paths to avoid open redirects after login.
-    setReturnTo(requested?.startsWith("/") && !requested.startsWith("//") ? requested : "/account");
+    setReturnTo(safeReturnTo(new URLSearchParams(window.location.search).get("returnTo"), "/account"));
     loadAccount().catch(() => setError("No hemos podido cargar tu cuenta. Inténtalo de nuevo.")).finally(() => setChecking(false));
   }, []);
 

@@ -61,7 +61,8 @@ export default function CartPage() {
       return;
     }
     dispatch(loadCartItem(id));
-    router.push("/customize?edit=" + encodeURIComponent(id));
+    const pack = item?.bundle ? `&bundle=${encodeURIComponent(item.bundle.id)}&component=${encodeURIComponent(item.bundle.itemId)}&instance=${encodeURIComponent(item.bundle.instance)}` : "";
+    router.push("/customize?edit=" + encodeURIComponent(id) + pack);
   };
 
   if (items.length === 0) {

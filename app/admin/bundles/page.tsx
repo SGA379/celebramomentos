@@ -7,7 +7,9 @@ import { LoadingButton } from "@/components/loading-button";
 import { BrandLoader } from "@/components/loading";
 import { StatusBadge, Toast } from "@/components/site";
 import { BundleForm, BundleStatusValue, blankBundleForm, centsToEuros, formFromBundle, formToPayload, packPreview } from "@/lib/bundle-form";
+import { DEFAULT_CARD_SIZE } from "@/lib/data";
 import { PRODUCT_KIND_INFO, type ProductKind } from "@/lib/products";
+import { usePublicSettings } from "@/lib/public-settings";
 import { uploadErrorMessage, uploadFile } from "@/lib/upload-client";
 import { uploadProblem } from "@/lib/upload-rules";
 import type { BundleView } from "@/lib/server/bundles";
@@ -37,13 +39,13 @@ function statusOf(bundle: BundleView): { label: string; tone: "green" | "amber" 
   return { label: "Active", tone: "green" };
 }
 
-// Every product the packs can include (cards are sold through the card editor, not a studio).
+// Every product the packs can include, cards with their template included.
 async function loadCatalog(): Promise<CatalogProduct[]> {
   const products: CatalogProduct[] = [];
   for (let page = 1; page <= 20; page += 1) {
     const body = await api(`/api/admin/products?limit=100&page=${page}`);
     for (const product of body.products as (CatalogProduct & { variants?: CatalogVariant[] })[]) {
-      if (product.kind !== ("POSTCARD" as ProductKind)) products.push({ id: product.id, name: product.name, kind: product.kind, active: product.active, basePriceCents: product.basePriceCents, variants: (product.variants || []).map((variant) => ({ id: variant.id, name: variant.name, priceCents: variant.priceCents })) });
+      products.push({ id: product.id, name: product.name, kind: product.kind, active: product.active, basePriceCents: product.basePriceCents, variants: product.kind === "POSTCARD" ? [] : (product.variants || []).map((variant) => ({ id: variant.id, name: variant.name, priceCents: variant.priceCents })) });
     }
     if (page >= (body.pagination?.pages || 1)) break;
   }
@@ -150,6 +152,9 @@ function BundleEditor({ bundle, catalog, onClose, onSaved }: { bundle: BundleVie
   const fileRef = useRef<HTMLInputElement>(null);
   const set = <K extends keyof BundleForm>(key: K, value: BundleForm[K]) => setForm((current) => ({ ...current, [key]: value }));
   const byId = useMemo(() => new Map(catalog.map((product) => [product.id, product])), [catalog]);
+  // A card is counted in the standard size, which the pack includes (the server counts it the same way).
+  const { settings } = usePublicSettings();
+  const withoutSizeCents = (product: CatalogProduct) => product.basePriceCents + (product.kind === "POSTCARD" ? settings.cardSizePrices[DEFAULT_CARD_SIZE] : 0);
   const setItem = (index: number, patch: Partial<BundleForm["items"][number]>) => setForm((current) => ({ ...current, items: current.items.map((item, position) => (position === index ? { ...item, ...patch } : item)) }));
 
   // What the chosen products cost on their own (sizes with their own price).
@@ -158,7 +163,7 @@ function BundleEditor({ bundle, catalog, onClose, onSaved }: { bundle: BundleVie
     if (!product) return sum;
     const variant = product.variants.find((candidate) => candidate.id === item.variantId);
     const quantity = Math.max(0, Math.floor(Number(item.quantity)) || 0);
-    return sum + (variant ? variant.priceCents : product.variants.length ? 0 : product.basePriceCents) * quantity;
+    return sum + (variant ? variant.priceCents : product.variants.length ? 0 : withoutSizeCents(product)) * quantity;
   }, 0);
   const preview = packPreview(regularCents, form);
 
@@ -226,7 +231,7 @@ function BundleEditor({ bundle, catalog, onClose, onSaved }: { bundle: BundleVie
               </select>
               {product?.variants.length
                 ? <select aria-label={`Size of product ${index + 1}`} value={item.variantId} onChange={(event) => setItem(index, { variantId: event.target.value })} className={inputClass}><option value="">Choose a size…</option>{product.variants.map((variant) => <option key={variant.id} value={variant.id}>{variant.name} · {euros(variant.priceCents)}</option>)}</select>
-                : <span className="px-1 text-xs text-[#9297a4]">{product ? `${euros(product.basePriceCents)} · no sizes` : "—"}</span>}
+                : <span className="px-1 text-xs text-[#9297a4]">{!product ? "—" : product.kind === "POSTCARD" ? `${euros(withoutSizeCents(product))} · the customer picks the size` : `${euros(product.basePriceCents)} · no sizes`}</span>}
               <input aria-label={`Quantity of product ${index + 1}`} type="number" min={1} max={20} value={item.quantity} onChange={(event) => setItem(index, { quantity: event.target.value })} className={inputClass} />
               <button type="button" onClick={() => setForm((current) => ({ ...current, items: current.items.filter((_, position) => position !== index) }))} disabled={form.items.length === 1} className="justify-self-end rounded-full px-3 py-2 text-xs font-black text-[#c94758] disabled:opacity-30">Remove</button>
             </li>;

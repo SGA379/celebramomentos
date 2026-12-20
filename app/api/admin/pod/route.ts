@@ -6,7 +6,7 @@ import { handleApiError, jsonError } from "@/lib/server/http";
 import { prisma } from "@/lib/server/prisma";
 import { itemCustomization } from "@/lib/server/orders";
 import { podAutoSubmit, podMode, webhookSecret } from "@/lib/pod/config";
-import { attachDesignPages, attachPrintFile, cancelFulfillment, confirmDraft, prepareFulfillments, unpreparedOrdersWhere, readArtwork, readIssues, refreshReadiness, resendFulfillment, resetPrintFile, submitFulfillment, syncFulfillment, syncStaleFulfillments } from "@/lib/pod/fulfillment";
+import { attachDesignPages, attachPrintFile, cancelFulfillment, confirmDraft, orderPaymentState, prepareFulfillments, unpreparedOrdersWhere, readArtwork, readIssues, refreshReadiness, resendFulfillment, resetPrintFile, strandedInTest, submitFulfillment, syncFulfillment, syncStaleFulfillments, takeOverFulfillment } from "@/lib/pod/fulfillment";
 import { podAdapter } from "@/lib/pod/providers";
 import { checkGelatoApi } from "@/lib/pod/providers/gelato";
 import { checkPrintfulApi } from "@/lib/pod/providers/printful";
@@ -27,6 +27,7 @@ const actionSchema = z.discriminatedUnion("action", [
   z.object({ action: z.literal("confirm"), id: z.string().cuid() }),
   z.object({ action: z.literal("cancel"), id: z.string().cuid() }),
   z.object({ action: z.literal("resend"), id: z.string().cuid() }),
+  z.object({ action: z.literal("take_over"), id: z.string().cuid() }),
   z.object({ action: z.literal("prepare"), orderId: z.string().cuid() }),
   z.object({ action: z.literal("register_webhook"), provider: z.literal("PRINTFUL") }),
   z.object({ action: z.literal("attach"), itemId: z.string().cuid(), unit: z.number().int().min(0).max(50), area: z.string().trim().min(1).max(40), url: z.string().trim().url().max(2000).refine((value) => value.startsWith("https://"), "The print file must be an https:// URL") }),
@@ -66,7 +67,7 @@ export async function GET(request: NextRequest) {
     // Statuses come from the print shops: anything not read for a few minutes is refreshed first.
     await syncStaleFulfillments();
     const [fulfillments, counts, unprepared] = await Promise.all([
-      prisma.podFulfillment.findMany({ where, include: { order: { select: { id: true, number: true, email: true, status: true, totalCents: true, createdAt: true, shippingAddress: true } }, items: { select: { id: true, name: true, quantity: true, podProductRef: true, podArtwork: true, podIssues: true, personalization: true } } }, orderBy: { createdAt: "desc" }, take: 100 }),
+      prisma.podFulfillment.findMany({ where, include: { order: { select: { id: true, number: true, email: true, status: true, totalCents: true, createdAt: true, shippingAddress: true, payments: { where: { status: "SUCCEEDED" }, select: { status: true, raw: true } } } }, items: { select: { id: true, name: true, quantity: true, podProductRef: true, podArtwork: true, podIssues: true, personalization: true } } }, orderBy: { createdAt: "desc" }, take: 100 }),
       prisma.podFulfillment.groupBy({ by: ["status"], _count: { _all: true }, orderBy: { status: "asc" } }),
       // Only orders paid in this site's payment environment can get print orders (lib/pod/fulfillment.ts).
       prisma.order.findMany({ where: unpreparedOrdersWhere(podMode()), select: { id: true, number: true, email: true, createdAt: true, totalCents: true }, orderBy: { createdAt: "desc" }, take: 50 }),
@@ -84,11 +85,13 @@ export async function GET(request: NextRequest) {
       },
       counts: Object.fromEntries(counts.map((row) => [row.status, row._count._all])),
       unprepared,
-      fulfillments: fulfillments.map(({ lastResponse: _lastResponse, ...item }) => {
+      fulfillments: fulfillments.map(({ lastResponse: _lastResponse, order: { payments, ...order }, ...item }) => {
         const tracking = readTracking(item.tracking);
         const shipping = new Map(itemShipping(tracking, item.items.map((line) => line.id)).map((entry) => [entry.itemId, entry]));
         return {
           ...item,
+          order,
+          stranded: strandedInTest(item, orderPaymentState({ status: order.status, payments }, "live")),
           tracking,
           latestEvent: latestEvent(tracking),
           items: item.items.map(({ personalization, ...line }) => { const design = itemCustomization(personalization); return { ...line, shipping: shipping.get(line.id) ?? null, podArtwork: readArtwork(line.podArtwork), podIssues: readIssues(line.podIssues), card: savedCard(personalization), ...savedPhotos(personalization), preview: design.preview, detail: design.detail, options: design.options }; }),
@@ -113,6 +116,7 @@ export async function POST(request: NextRequest) {
       case "confirm": result = await confirmDraft(input.id); break;
       case "cancel": result = await cancelFulfillment(input.id); break;
       case "resend": result = await resendFulfillment(input.id); break;
+      case "take_over": result = await takeOverFulfillment(input.id); break;
       case "prepare": result = await prepareFulfillments(input.orderId); break;
       case "register_webhook": result = await registerWebhook(input.provider); break;
       case "attach": result = await attachPrintFile(input.itemId, { unit: input.unit, area: input.area, url: input.url }); break;

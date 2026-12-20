@@ -47,7 +47,9 @@ export async function captureStudioPreview(): Promise<string | null> {
   try {
     const { toCanvas } = await import("html-to-image");
     const pixelRatio = Math.min(2, TARGET_SIDE / Math.max(node.offsetWidth, node.offsetHeight));
-    const options = { pixelRatio, backgroundColor: "#ffffff", cacheBust: false };
+    // Editing controls shown next to the design are not part of it.
+    const filter = (element: HTMLElement) => !element.hasAttribute?.("data-preview-exclude");
+    const options = { pixelRatio, backgroundColor: "#ffffff", cacheBust: false, filter };
     // The first pass loads the images into the SVG (Safari paints them only from the second).
     await toCanvas(node, options);
     const canvas = await toCanvas(node, options);

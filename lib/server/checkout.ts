@@ -10,7 +10,7 @@ import { deliveryCents, ensureCatalog, resolveCartLine } from "./catalog";
 import { evaluateDiscount, normalizeDiscountCode } from "./discounts";
 import { CatalogError } from "./errors";
 import { recordMarketingConsent } from "./marketing";
-import { priceCartBundles } from "./bundles";
+import { packLine, priceCartBundles } from "./bundles";
 import { itemProvider } from "./orders";
 import { prisma } from "./prisma";
 import { customerCheckoutSchema, guestCheckoutSchema } from "./validation";
@@ -53,7 +53,7 @@ export async function createPendingOrder({ customerId, guestItems, input, idempo
   // Promotional packs: when every product of a pack is in the order, the pack's price replaces the products'
   // own prices. The lines keep their normal prices (each is still its own print order); the saving is taken
   // off the order like a discount, and the delivery rate follows what is actually paid for the products.
-  const bundlePricing = await priceCartBundles(priced.map(({ line, item, resolved }) => ({ id: line.id, quantity: line.quantity, productId: resolved.product?.productId ?? null, variantId: resolved.product?.variantId ?? null, unitPriceCents: resolved.unitPriceCents, bundle: item.bundle ?? null })));
+  const bundlePricing = await priceCartBundles(priced.map(({ line, item, resolved }) => packLine({ ...line, bundle: item.bundle ?? null }, resolved)));
   const bundleSavingsCents = bundlePricing.savingsCents;
   const packGroups = bundlePricing.groups.filter((group) => group.complete);
   const packOf = new Map(packGroups.flatMap((group) => group.lineIds.map((id) => [id, group] as const)));
@@ -119,7 +119,7 @@ export async function createPendingOrder({ customerId, guestItems, input, idempo
           return { ...productLink, ...variantLink, name: lineName(row), quantity: line.quantity, unitPriceCents: resolved.unitPriceCents, personalization: { product: resolved.product, delivery: deliveryMethod, ...packMark(row) } as Prisma.InputJsonValue };
         }
         const template = resolved.templateSlug ? templateBySlug[resolved.templateSlug] : null;
-        return { ...productLink, ...(template ? { templateId: template.id } : {}), name: lineName(row), quantity: line.quantity, unitPriceCents: resolved.unitPriceCents, personalization: { templateSlug: item.card.templateId, card: item.card, cardSize: item.card.size, provider: CARD_PROVIDER, sku: resolved.cardSizeSku, delivery: deliveryMethod } as Prisma.InputJsonValue };
+        return { ...productLink, ...(template ? { templateId: template.id } : {}), name: lineName(row), quantity: line.quantity, unitPriceCents: resolved.unitPriceCents, personalization: { templateSlug: item.card.templateId, card: item.card, cardSize: item.card.size, provider: CARD_PROVIDER, sku: resolved.cardSizeSku, delivery: deliveryMethod, ...packMark(row) } as Prisma.InputJsonValue };
       }) },
       payments: { create: { amountCents: totalCents, currency: "eur", provider } },
       ...(discount ? { discountUsages: { create: { discountId: discount.id } } } : {}),

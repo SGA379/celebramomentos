@@ -368,6 +368,33 @@ describe("retrying and resending after the print shop failed an order", () => {
     expect(db.state.fulfillments.get("f1")).toMatchObject({ status: "FAILED", providerOrderId: "g-1", reference: "CM-1-GEL" });
   });
 
+  it("does not resend when the shop already has another open order for the items (a replacement made by hand)", async () => {
+    const openOrders = vi.fn();
+    Object.assign(adapter, { openOrders });
+    try {
+      seedFailed({ mode: "live", reference: "CM-1-GEL-R2" });
+      runAsProduction();
+      process.env.POD_ORDER_MODE = "live";
+      adapter.fetchStatus.mockResolvedValue(failedAtGelato());
+      openOrders.mockResolvedValueOnce([{ providerOrderId: "g-by-hand", providerStatus: "draft", status: "SUBMITTED" }]);
+      expect(await resendFulfillment("f1")).toMatchObject({ ok: false, message: expect.stringContaining("g-by-hand") });
+      expect(openOrders).toHaveBeenCalledWith(["CM-1-GEL", "CM-1-GEL-R2", "CM-1-GEL-R3"], "live");
+      // Gelato cannot be asked: nothing is sent blindly.
+      openOrders.mockRejectedValueOnce(new PodApiError("GELATO", 503, "GELATO answered HTTP 503", true));
+      expect(await resendFulfillment("f1")).toMatchObject({ ok: false, message: expect.stringContaining("nothing was resent") });
+      expect(adapter.submit).not.toHaveBeenCalled();
+      expect(db.state.fulfillments.get("f1")).toMatchObject({ status: "FAILED", providerOrderId: "g-1", reference: "CM-1-GEL-R2" });
+      // Only the dead order itself is there: it is resent.
+      openOrders.mockResolvedValueOnce([]);
+      adapter.submit.mockResolvedValueOnce({ providerOrderId: "g-3", providerStatus: "created", status: "SUBMITTED" });
+      expect(await resendFulfillment("f1")).toMatchObject({ ok: true });
+      expect(adapter.submit).toHaveBeenCalledTimes(1);
+    } finally {
+      delete (adapter as { openOrders?: unknown }).openOrders;
+      adapter.fetchStatus.mockReset();
+    }
+  });
+
   it("refuses unpaid orders, shipped ones, ones never accepted by the shop, and a test order in a live shop", async () => {
     seedFailed({ mode: "live" });
     runAsProduction();
