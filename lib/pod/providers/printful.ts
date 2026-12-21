@@ -2,7 +2,7 @@
 // Auth: Authorization: Bearer <private token>; X-PF-Store-Id selects the store
 // ("Celebra Momentos Store"). Draft mode creates orders with confirm=false: Printful
 // neither produces nor charges a draft until it is confirmed.
-import { printfulConfig } from "../config";
+import { liveEndpointProblem, printfulConfig } from "../config";
 import { PodApiError, podRequest, type FetchLike } from "../http";
 import { assertProviderRequestAllowed, DRY_RUN_PREFIX, isDryRunOrder, providerWritesAllowed } from "../provider-guard";
 import { httpsLink, isoDate, primaryShipment, type Shipment, type ShipmentStatus, type TrackingInfo } from "../tracking";
@@ -173,7 +173,8 @@ export function printfulAdapter(fetchImpl?: FetchLike): PodAdapter & { shipments
   };
   return {
     provider: "PRINTFUL",
-    configurationProblem: () => (printfulConfig().token ? null : "PRINTFUL_PRIVATE_TOKEN is not set"),
+    // On the production site the address must also be Printful's production API (no test or local address).
+    configurationProblem: () => { const { token, baseUrl } = printfulConfig(); return token ? liveEndpointProblem("PRINTFUL_BASE_URL", baseUrl) : "PRINTFUL_PRIVATE_TOKEN is not set"; },
     async submit(input) {
       // Not the production site: a dry run. Printful validates and prices the order (cost estimate), nothing is
       // created.

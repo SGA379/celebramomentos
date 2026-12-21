@@ -10,7 +10,7 @@
 //    existing order is looked up instead).
 // Status and tracking both come from GET /orders/{reference} (shipments are part of the order).
 import { createHash } from "crypto";
-import { printeersApiVersion, printeersConfig, type PrinteersShippingLevel } from "../config";
+import { liveEndpointProblem, printeersApiVersion, printeersConfig, sandboxRefusal, type PrinteersShippingLevel } from "../config";
 import { PodApiError, type FetchLike } from "../http";
 import { printeersApi, printeersErrorCode, type PrinteersAddress, type PrinteersOrder } from "../printeers/api";
 import { printeersV2, storeReference, type V2Address, type V2Order, type V2Shipment, type V2ShippingLevel } from "../printeers/api-v2";
@@ -267,11 +267,15 @@ export function printeersAdapter(fetchImpl?: FetchLike): PodAdapter {
   return {
     provider: "PRINTEERS",
     configurationProblem(mode) {
-      if (printeersApiVersion(mode) === "v2") return null;
-      const config = printeersConfig(mode);
+      // The production site never uses the Printeers test environment, and its live address must be the production API.
       const live = mode === "live";
+      const refusal = live ? null : sandboxRefusal("the Printeers test environment");
+      if (refusal) return refusal;
+      const config = printeersConfig(mode);
+      if (printeersApiVersion(mode) === "v2") return live ? liveEndpointProblem("PRINTEERS_V2_BASE_URL", config.v2BaseUrl) : null;
       const missing = [!config.partnerCode && (live ? "PRINTEERS_V1_PARTNER_CODE" : "PRINTEERS_V1_TEST_PARTNER_CODE"), !config.apiKey && (live ? "PRINTEERS_V1_API_KEY" : "PRINTEERS_V1_TEST_API_KEY")].filter(Boolean);
-      return missing.length ? `${missing.join(" and ")} ${missing.length > 1 ? "are" : "is"} not set (Printeers ${config.environment} environment, API v1)` : null;
+      if (missing.length) return `${missing.join(" and ")} ${missing.length > 1 ? "are" : "is"} not set (Printeers ${config.environment} environment, API v1)`;
+      return live ? liveEndpointProblem("PRINTEERS_BASE_URL", config.baseUrl) : null;
     },
     async submit(input: SubmissionInput) {
       if (printeersApiVersion(input.mode) === "v2") return submitV2(input);

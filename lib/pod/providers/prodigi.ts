@@ -2,7 +2,7 @@
 // Auth: X-API-Key. Live: api.prodigi.com/v4.0, sandbox: api.sandbox.prodigi.com/v4.0.
 // Order creation is idempotent through `idempotencyKey`; status changes are pushed
 // to the per-order `callbackUrl` (we re-read the order instead of trusting the push).
-import { prodigiConfig, webhookUrl } from "../config";
+import { liveEndpointProblem, prodigiConfig, sandboxRefusal, webhookUrl } from "../config";
 import { PodApiError, podRequest, type FetchLike } from "../http";
 import { httpsLink, isoDate, primaryShipment, type Shipment, type TrackingInfo } from "../tracking";
 import type { PodAdapter, PodFulfillmentStatus, PodMode, ProviderOrderState, SubmissionInput } from "../types";
@@ -112,8 +112,12 @@ export function prodigiAdapter(fetchImpl?: FetchLike): PodAdapter {
   return {
     provider: "PRODIGI",
     configurationProblem(mode) {
-      if (prodigiConfig(mode).apiKey) return null;
-      return mode === "live" ? "PRODIGI_API_KEY is not set" : "Draft mode sends Prodigi orders to the sandbox, which needs PRODIGI_SANDBOX_API_KEY (the configured PRODIGI_API_KEY is a live key)";
+      // The production site never uses the sandbox, and its live address must be Prodigi's production API.
+      const refusal = mode === "live" ? null : sandboxRefusal("the Prodigi sandbox");
+      if (refusal) return refusal;
+      const { apiKey, baseUrl } = prodigiConfig(mode);
+      if (!apiKey) return mode === "live" ? "PRODIGI_API_KEY is not set" : "Draft mode sends Prodigi orders to the sandbox, which needs PRODIGI_SANDBOX_API_KEY (the configured PRODIGI_API_KEY is a live key)";
+      return mode === "live" ? liveEndpointProblem("PRODIGI_BASE_URL", baseUrl) : null;
     },
     async submit(input) {
       // outcome: Created, CreatedWithIssues (created, but Prodigi found a problem: see status.issues) or

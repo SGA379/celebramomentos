@@ -10,6 +10,11 @@ export type PaymentEnvironment = "live" | "test";
 // Stripe marks every object with livemode (true only for live keys).
 export const stripeEnvironment = (livemode: boolean | null | undefined): PaymentEnvironment => (livemode === true ? "live" : "test");
 
+// The production site (Vercel Production) only applies live Stripe payments: a test-mode event or checkout session
+// (for example from a test webhook endpoint pointed at the live site, or a test signing secret there) never marks an
+// order paid. Other environments keep recording whatever Stripe reports (their print orders are test drafts).
+export const stripeEnvironmentAccepted = (livemode: boolean | null | undefined) => process.env.VERCEL_ENV !== "production" || stripeEnvironment(livemode) === "live";
+
 // PayPal: the API the capture was made with (PAYPAL_MODE; lib/server/paypal.ts allows "live" only in Vercel Production).
 export const paypalEnvironment = (): PaymentEnvironment => ((process.env.PAYPAL_MODE || "").trim().toLowerCase() === "live" ? "live" : "test");
 

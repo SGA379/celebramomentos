@@ -4,7 +4,7 @@ import { prisma } from "@/lib/server/prisma";
 import { stripe } from "@/lib/server/stripe";
 import { handlePaidOrderInBackground } from "@/lib/pod/fulfillment";
 import { sendOrderConfirmationInBackground } from "@/lib/server/order-email";
-import { stripeEnvironment } from "@/lib/server/payment-environment";
+import { stripeEnvironment, stripeEnvironmentAccepted } from "@/lib/server/payment-environment";
 import { recordStripeRefund } from "@/lib/server/refunds";
 
 export const runtime = "nodejs";
@@ -21,8 +21,20 @@ export async function POST(request: NextRequest) {
   let event: Stripe.Event;
   try {
     event = stripe.webhooks.constructEvent(await request.text(), signature, secret);
-  } catch {
+  } catch (reason) {
+    // No usable secret key for this environment (lib/server/stripe.ts): a configuration error, logged, and answered
+    // with 500 so Stripe delivers the event again once it is fixed.
+    if (reason instanceof Error && reason.name === "StripeConfigurationError") {
+      console.error("Stripe webhook refused: Stripe is not configured for this environment", { message: reason.message });
+      return NextResponse.json({ error: "Stripe is not configured" }, { status: 500 });
+    }
     return NextResponse.json({ error: "Invalid webhook signature" }, { status: 400 });
+  }
+  // The production site only takes live payments: a test-mode event is acknowledged (so Stripe stops sending it),
+  // logged, and never applied to an order or a refund.
+  if (!stripeEnvironmentAccepted(event.livemode)) {
+    console.error("Stripe test-mode event refused on the production site", { eventId: event.id, type: event.type });
+    return NextResponse.json({ received: true, ignored: "test-mode event on the production site" });
   }
   // A refund made in the Stripe dashboard: the order is no longer paid, so nothing unsent may be printed.
   if (event.type === "charge.refunded") {

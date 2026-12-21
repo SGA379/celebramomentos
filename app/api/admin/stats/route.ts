@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { requireAdmin } from "@/lib/server/auth";
 import { handleApiError } from "@/lib/server/http";
 import { prisma } from "@/lib/server/prisma";
-import { printProblems } from "@/lib/pod/fulfillment";
+import { otherEnvironmentActivity, printProblems } from "@/lib/pod/fulfillment";
 
 export const dynamic = "force-dynamic";
 
@@ -18,9 +18,10 @@ export async function GET() {
     ]);
     const recent = await prisma.order.findMany({ include: { items: true }, orderBy: { createdAt: "desc" }, take: 5 });
     // Never hides the dashboard: without an answer the list is simply left out.
-    const problems = await printProblems().catch(() => []);
+    const [problems, otherEnvironment] = await Promise.all([printProblems().catch(() => []), otherEnvironmentActivity().catch(() => null)]);
     return NextResponse.json({
       printProblems: problems,
+      otherEnvironment,
       orders,
       customers,
       products,

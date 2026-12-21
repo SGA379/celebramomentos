@@ -1,4 +1,5 @@
 import { siteUrl } from "../server/site-url";
+import { hostOf, isTestEndpoint } from "./http";
 import type { PodMode } from "./types";
 
 // All provider credentials are server-only environment variables (never NEXT_PUBLIC_).
@@ -6,6 +7,21 @@ const env = (name: string) => {
   const value = process.env[name]?.trim();
   return value && !/replace|changeme/i.test(value) ? value : null;
 };
+
+// The live site (Vercel Production). Test / sandbox print-shop settings are never read there.
+export const isProductionDeployment = () => process.env.VERCEL_ENV === "production";
+
+// On the production site every print-shop address must be that shop's production https API. A setting that points
+// to a sandbox, a test environment or a local server is a configuration error (shown in the admin and holding the
+// order), never something used quietly. Elsewhere (local, preview) any address may be used for testing.
+export function liveEndpointProblem(setting: string, url: string) {
+  if (!isProductionDeployment() || !isTestEndpoint(url)) return null;
+  return `${setting} points to a test, sandbox or non-https address (${hostOf(url)}); the production site only uses the print shop's production API`;
+}
+
+// Why a print shop's test environment ("the Prodigi sandbox", "the Printeers test environment") may not be used
+// here, or null.
+export const sandboxRefusal = (environment: string) => (isProductionDeployment() ? `The production site never uses ${environment}: only live print orders are sent from it` : null);
 
 // Production must never silently select the sandbox. If POD_ORDER_MODE is missing or
 // invalid on Vercel production, use live provider URLs but report a configuration
@@ -51,8 +67,9 @@ export function webhookUrl(provider: "prodigi" | "gelato" | "printful" | "printe
 }
 
 export const prodigiConfig = (mode: PodMode) => ({
-  // The live key is rejected by the sandbox, so draft mode needs its own sandbox key.
-  apiKey: mode === "live" ? env("PRODIGI_API_KEY") : env("PRODIGI_SANDBOX_API_KEY"),
+  // The live key is rejected by the sandbox, so draft mode needs its own sandbox key. The production site never
+  // reads the sandbox key (no fallback to the sandbox there).
+  apiKey: mode === "live" ? env("PRODIGI_API_KEY") : isProductionDeployment() ? null : env("PRODIGI_SANDBOX_API_KEY"),
   baseUrl: (mode === "live" ? env("PRODIGI_BASE_URL") || "https://api.prodigi.com/v4.0" : env("PRODIGI_SANDBOX_BASE_URL") || "https://api.sandbox.prodigi.com/v4.0").replace(/\/+$/, ""),
 });
 
@@ -81,23 +98,25 @@ const SHIPPING_LEVEL_ALIASES: Record<string, PrinteersShippingLevel> = { basic: 
 
 export const printeersConfig = (mode: PodMode) => {
   const live = mode === "live";
+  // The production site never reads the Printeers TEST credentials (no fallback to the test environment there).
+  const credential = (name: string) => (!live && isProductionDeployment() ? null : env(name));
   const level = (env("PRINTEERS_SHIPPING_LEVEL") || "").toLowerCase();
   const resolved = SHIPPING_LEVEL_ALIASES[level] || level;
   return {
     environment: live ? "production" : "test",
-    apiKey: env(live ? "PRINTEERS_V1_API_KEY" : "PRINTEERS_V1_TEST_API_KEY"),
-    partnerCode: env(live ? "PRINTEERS_V1_PARTNER_CODE" : "PRINTEERS_V1_TEST_PARTNER_CODE"),
+    apiKey: credential(live ? "PRINTEERS_V1_API_KEY" : "PRINTEERS_V1_TEST_API_KEY"),
+    partnerCode: credential(live ? "PRINTEERS_V1_PARTNER_CODE" : "PRINTEERS_V1_TEST_PARTNER_CODE"),
     baseUrl: (env(live ? "PRINTEERS_BASE_URL" : "PRINTEERS_TEST_BASE_URL") || (live ? "https://api.printeers.com" : "https://api.test-printeers.com")).replace(/\/+$/, ""),
     // Minimal dropship level; "normal" has no tracking, so "tracked" is the default.
     shippingLevel: ((PRINTEERS_SHIPPING_LEVELS as readonly string[]).includes(resolved) ? resolved : "tracked") as PrinteersShippingLevel,
-    brandReference: env(live ? "PRINTEERS_BRAND_REFERENCE" : "PRINTEERS_TEST_BRAND_REFERENCE"),
+    brandReference: credential(live ? "PRINTEERS_BRAND_REFERENCE" : "PRINTEERS_TEST_BRAND_REFERENCE"),
     // Signing secret ("whsec_…", Standard Webhooks) of the Printeers webhook endpoint (Dashboard → Settings).
-    webhookSecret: env(live ? "PRINTEERS_WEBHOOK_SECRET" : "PRINTEERS_TEST_WEBHOOK_SECRET"),
+    webhookSecret: credential(live ? "PRINTEERS_WEBHOOK_SECRET" : "PRINTEERS_TEST_WEBHOOK_SECRET"),
     // API v2: one secret key ("Secret_Key_…", sent as X-Printeers-Secret-Key) per environment. Used only when
     // PRINTEERS_API_VERSION=v2 (see printeersApiVersion); otherwise the v1 pair.
-    secretKey: env(live ? "PRINTEERS_API_KEY" : "PRINTEERS_TEST_API_KEY"),
+    secretKey: credential(live ? "PRINTEERS_API_KEY" : "PRINTEERS_TEST_API_KEY"),
     // The store orders are placed in (Store_…); looked up from the key when not set.
-    storeReference: env(live ? "PRINTEERS_STORE_REFERENCE" : "PRINTEERS_TEST_STORE_REFERENCE"),
+    storeReference: credential(live ? "PRINTEERS_STORE_REFERENCE" : "PRINTEERS_TEST_STORE_REFERENCE"),
     v2BaseUrl: (env(live ? "PRINTEERS_V2_BASE_URL" : "PRINTEERS_TEST_V2_BASE_URL") || (live ? "https://api.printeers.com/v2" : "https://api.test-printeers.com/v2")).replace(/\/+$/, ""),
   };
 };

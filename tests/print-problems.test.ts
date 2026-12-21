@@ -14,6 +14,8 @@ vi.mock("@/lib/server/prisma", () => ({ prisma: {
   podFulfillment: { findMany: async ({ where }: Row) => { if (state.broken) throw new Error("database unavailable"); return state.rows.filter((row) => matches(row, where)); } },
   order: { count: async () => 1, findMany: async () => [], aggregate: async () => ({ _sum: { totalCents: 100 } }) },
   customer: { count: async () => 1 }, product: { count: async () => 1 },
+  // Read by the dashboard's "another environment" check (otherEnvironmentActivity), which fails with the rest.
+  payment: { findMany: async () => { if (state.broken) throw new Error("database unavailable"); return []; } },
 } }));
 vi.mock("@/lib/server/auth", () => ({ requireAdmin: async () => ({ error: null, admin: { id: "a1" } }) }));
 

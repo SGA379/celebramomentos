@@ -267,6 +267,24 @@ describe("a print order the print shop cancels on its own", () => {
     expect(await cancelFulfillment("f1")).toMatchObject({ ok: true, status: "CANCELLED" });
   });
 
+  it("is refused on a Vercel Preview deployment that has the production variables (it would reach the real print shop)", async () => {
+    seed({ status: "SUBMITTED" });
+    Object.assign(db.state.fulfillments.get("f1")!, { mode: "live", provider: "PRODIGI", providerOrderId: "ord_1" });
+    vi.stubEnv("VERCEL_ENV", "preview");
+    vi.stubEnv("POD_ORDER_MODE", "live");
+    try {
+      expect(await cancelFulfillment("f1")).toMatchObject({ ok: false, status: "SUBMITTED", message: expect.stringContaining("This environment cannot cancel print orders") });
+      expect(adapter.cancel).not.toHaveBeenCalled();
+      expect(db.state.fulfillments.get("f1")!.status).toBe("SUBMITTED");
+      // The production deployment itself still cancels it.
+      vi.stubEnv("VERCEL_ENV", "production");
+      adapter.cancel.mockResolvedValueOnce({ providerOrderId: "ord_1", providerStatus: "Cancelled", status: "CANCELLED" });
+      expect(await cancelFulfillment("f1")).toMatchObject({ ok: true, status: "CANCELLED" });
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
   it("closes a Gelato order Gelato already failed and stopped charging without asking Gelato to cancel it", async () => {
     seed({ status: "FAILED" });
     db.state.fulfillments.get("f1")!.providerOrderId = "g-1";

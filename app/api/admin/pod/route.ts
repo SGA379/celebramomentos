@@ -6,7 +6,7 @@ import { handleApiError, jsonError } from "@/lib/server/http";
 import { prisma } from "@/lib/server/prisma";
 import { itemCustomization } from "@/lib/server/orders";
 import { podAutoSubmit, podMode, webhookSecret } from "@/lib/pod/config";
-import { attachDesignPages, attachPrintFile, cancelFulfillment, confirmDraft, orderPaymentState, prepareFulfillments, unpreparedOrdersWhere, readArtwork, readIssues, refreshReadiness, recordManualSubmission, resendFulfillment, resetPrintFile, strandedInTest, submitFulfillment, syncFulfillment, syncStaleFulfillments, takeOverFulfillment } from "@/lib/pod/fulfillment";
+import { attachDesignPages, attachPrintFile, cancelFulfillment, confirmDraft, orderPaymentState, otherEnvironmentActivity, prepareFulfillments, unpreparedOrdersWhere, readArtwork, readIssues, refreshReadiness, recordManualSubmission, resendFulfillment, resetPrintFile, strandedInTest, submitFulfillment, syncFulfillment, syncStaleFulfillments, takeOverFulfillment } from "@/lib/pod/fulfillment";
 import { podAdapter } from "@/lib/pod/providers";
 import { checkGelatoApi } from "@/lib/pod/providers/gelato";
 import { checkPrintfulApi } from "@/lib/pod/providers/printful";
@@ -84,6 +84,8 @@ export async function GET(request: NextRequest) {
         webhookSetup: await webhookSetupState(),
         apiHealth: Object.fromEntries(await Promise.all([["GELATO", checkGelatoApi()], ["PRINTFUL", checkPrintfulApi()]].map(async ([name, check]) => [name, await check]))),
         providers: Object.fromEntries(POD_PROVIDERS.map((name) => [name, podAdapter(name).configurationProblem(mode)])),
+        // Something other than this live site writing test print orders or payments to this database (read only).
+        otherEnvironment: await otherEnvironmentActivity().catch(() => null),
       },
       counts: Object.fromEntries(counts.map((row) => [row.status, row._count._all])),
       unprepared,

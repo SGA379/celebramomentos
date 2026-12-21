@@ -5,6 +5,7 @@ import { AdminPageHeader, AdminShell } from "@/components/admin";
 import { OptionChips, Thumb } from "@/components/admin-ui";
 import { cloudinaryFilePath } from "@/lib/cloudinary-file";
 import { BrandLoader } from "@/components/loading";
+import { OtherEnvironmentAlert, type OtherEnvironmentActivity } from "@/components/other-environment-alert";
 import { Price, Spinner, StatusBadge, Toast } from "@/components/site";
 import { podProviderLabel, POD_PROVIDER_LABELS, type PodProvider } from "@/lib/products";
 import type { CardCustomization } from "@/lib/store";
@@ -29,7 +30,7 @@ type Fulfillment = {
   items: Item[];
 };
 type ApiHealth = { state: "connected" | "not_configured" | "unavailable"; detail: string };
-type Data = { config?: { apiHealth?: Partial<Record<PodProvider, ApiHealth>> }; counts: Record<string, number>; unprepared: { id: string; number: string; email: string; createdAt: string; totalCents: number }[]; fulfillments: Fulfillment[] };
+type Data = { config?: { apiHealth?: Partial<Record<PodProvider, ApiHealth>>; otherEnvironment?: OtherEnvironmentActivity | null }; counts: Record<string, number>; unprepared: { id: string; number: string; email: string; createdAt: string; totalCents: number }[]; fulfillments: Fulfillment[] };
 
 const STATUS_LABEL: Record<string, string> = { NEEDS_ATTENTION: "Needs attention", READY: "Ready", SUBMITTING: "Sending", SUBMITTED: "Sent", IN_PRODUCTION: "In production", SHIPPED: "Shipped", DELIVERED: "Delivered", CANCELLED: "Cancelled", FAILED: "Failed" };
 const STATUS_TONE: Record<string, "green" | "amber" | "rose" | "slate"> = { NEEDS_ATTENTION: "amber", READY: "slate", SUBMITTING: "slate", SUBMITTED: "green", IN_PRODUCTION: "green", SHIPPED: "green", DELIVERED: "green", CANCELLED: "rose", FAILED: "rose" };
@@ -91,6 +92,8 @@ export default function AdminFulfillmentPage() {
   const selected = data?.fulfillments.find((item) => item.id === selectedId) || null;
 
   return <AdminShell><AdminPageHeader eyebrow="FULFILMENT" title="Print orders" body="Paid orders split by print shop (Prodigi, Gelato, Printful, Printeers): what was sent, its status and tracking, and anything that needs you." />
+
+    <OtherEnvironmentAlert activity={data?.config?.otherEnvironment} className="mt-4" />
 
     {/* Print shops whose API rejects our credentials: their orders fail until the setting is fixed. */}
     {data?.config?.apiHealth && Object.entries(data.config.apiHealth).some(([, health]) => health && health.state !== "connected") && <section role="alert" className="mt-4 rounded-2xl border border-[#f3c6c2] bg-[#fff0e8] p-4 text-xs font-bold text-[#c94758]">
