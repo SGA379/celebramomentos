@@ -1,5 +1,6 @@
-// The dashboard's list of paid print orders nobody is producing (lib/pod/fulfillment.ts printProblems). Two paid
-// mugs once stayed unmade for weeks because the print shop had refused the shop's access token and no page said so.
+// The list of paid print orders nobody is producing (lib/pod/fulfillment.ts printProblems). Two paid mugs once
+// stayed unmade for weeks because the print shop had refused the shop's access token and no page said so. On
+// 21 December 2026 the owner had it taken off the admin dashboard, together with the "another environment" banner.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 type Row = Record<string, any>;
@@ -14,8 +15,6 @@ vi.mock("@/lib/server/prisma", () => ({ prisma: {
   podFulfillment: { findMany: async ({ where }: Row) => { if (state.broken) throw new Error("database unavailable"); return state.rows.filter((row) => matches(row, where)); } },
   order: { count: async () => 1, findMany: async () => [], aggregate: async () => ({ _sum: { totalCents: 100 } }) },
   customer: { count: async () => 1 }, product: { count: async () => 1 },
-  // Read by the dashboard's "another environment" check (otherEnvironmentActivity), which fails with the rest.
-  payment: { findMany: async () => { if (state.broken) throw new Error("database unavailable"); return []; } },
 } }));
 vi.mock("@/lib/server/auth", () => ({ requireAdmin: async () => ({ error: null, admin: { id: "a1" } }) }));
 
@@ -53,10 +52,11 @@ describe("paid print orders that nobody is making", () => {
     expect(await numbers()).toEqual(["test one"]);
   });
 
-  it("is part of the dashboard's figures, which still load when it cannot be read", async () => {
+  it("is not on the dashboard, whose figures no longer include print-order alerts", async () => {
     state.rows = [row("refused")];
-    expect(await (await stats()).json()).toMatchObject({ orders: 1, printProblems: [{ order: "refused" }] });
-    state.broken = true;
-    expect(await (await stats()).json()).toMatchObject({ orders: 1, printProblems: [] });
+    const body = await (await stats()).json();
+    expect(body).toMatchObject({ orders: 1, customers: 1, products: 1, revenueCents: 100 });
+    expect(body).not.toHaveProperty("printProblems");
+    expect(body).not.toHaveProperty("otherEnvironment");
   });
 });
