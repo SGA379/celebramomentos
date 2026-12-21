@@ -2,7 +2,6 @@ import { NextResponse } from "next/server";
 import { requireAdmin } from "@/lib/server/auth";
 import { handleApiError } from "@/lib/server/http";
 import { prisma } from "@/lib/server/prisma";
-import { otherEnvironmentActivity, printProblems } from "@/lib/pod/fulfillment";
 
 export const dynamic = "force-dynamic";
 
@@ -17,11 +16,7 @@ export async function GET() {
       prisma.order.aggregate({ _sum: { totalCents: true }, where: { status: { in: ["PAID", "PROCESSING", "SHIPPED", "DELIVERED"] } } }),
     ]);
     const recent = await prisma.order.findMany({ include: { items: true }, orderBy: { createdAt: "desc" }, take: 5 });
-    // Never hides the dashboard: without an answer the list is simply left out.
-    const [problems, otherEnvironment] = await Promise.all([printProblems().catch(() => []), otherEnvironmentActivity().catch(() => null)]);
     return NextResponse.json({
-      printProblems: problems,
-      otherEnvironment,
       orders,
       customers,
       products,
