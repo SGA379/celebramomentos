@@ -39,6 +39,8 @@ const photoFrameSchema = z.object({
   zoom: z.number().min(1).max(MAX_STORED_ZOOM),
   x: z.number().min(0).max(1),
   y: z.number().min(0).max(1),
+  // What fills the frame around the photo; missing (older carts) means the default, "blur".
+  background: z.enum(["blur", "plain"]).optional(),
   photo: pixelSizeSchema.nullable().default(null),
   frame: pixelSizeSchema.nullable().default(null),
 });

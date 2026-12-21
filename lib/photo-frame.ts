@@ -2,8 +2,10 @@
 // preview (components/calendar-photo-frame.tsx) and for the print file (lib/pod/print-files.ts), so the
 // calendar is printed exactly as the customer saw it.
 //
-// Nothing is cut off unless the customer asks for it: the default shows the whole photo, centred, with the
-// page's soft panel colour around it. Photos are never stretched and never leave the frame.
+// Nothing is cut off unless the customer asks for it: the default shows the whole photo, centred. Where the photo
+// does not reach (a portrait photo in a landscape frame), the frame shows a blurred, enlarged copy of the same
+// photo (background "blur", the default), or the page's soft panel colour (background "plain"). Photos are never
+// stretched and never leave the frame.
 //
 // This is separate from lib/crop.ts (mugs and phone cases), where a photo always covers the print area.
 
@@ -13,14 +15,17 @@ export type FrameRect = { x: number; y: number; width: number; height: number };
 // fit: what zoom 1 means. "contain": the whole photo is visible; "cover": the photo just fills the frame.
 // x / y: where the photo sits in the room left over, or, when it is larger than the frame, which part shows:
 // 0 = left / top edges together, 0.5 = centred, 1 = right / bottom edges together.
-export type PhotoPlacement = { fit: "contain" | "cover"; zoom: number; x: number; y: number };
+// background: what fills the part of the frame the photo does not cover (see blurredBackgroundUrl).
+export type PhotoBackground = "blur" | "plain";
+export type PhotoPlacement = { fit: "contain" | "cover"; zoom: number; x: number; y: number; background: PhotoBackground };
 
 // What is saved with the cart line and the order, one per photo (same index as CatalogSelection.photos).
 // `photo` and `frame` are the pixel sizes the customer's preview was made with: a record of what was shown,
-// and a check that the print file is made for the same photo shape and the same frame shape.
-export type PhotoFrame = PhotoPlacement & { photo: Size | null; frame: Size | null };
+// and a check that the print file is made for the same photo shape and the same frame shape. `background` is
+// missing in carts saved before it could be chosen (normalizePhotoFrame gives the default).
+export type PhotoFrame = Omit<PhotoPlacement, "background"> & { background?: PhotoBackground; photo: Size | null; frame: Size | null };
 
-export const DEFAULT_PLACEMENT: PhotoPlacement = { fit: "contain", zoom: 1, x: 0.5, y: 0.5 };
+export const DEFAULT_PLACEMENT: PhotoPlacement = { fit: "contain", zoom: 1, x: 0.5, y: 0.5, background: "blur" };
 // How far past "fills the frame" a photo can be enlarged.
 const ZOOM_BEYOND_COVER = 3;
 // Stored zooms outside this are damaged data; the real limit depends on the photo (maxZoom).
@@ -36,10 +41,11 @@ const validSize = (size: Partial<Size> | null | undefined): Size | null => {
 
 export function normalizePlacement(value: Partial<PhotoPlacement> | null | undefined): PhotoPlacement {
   const zoom = Number(value?.zoom ?? 1);
-  return { fit: value?.fit === "cover" ? "cover" : "contain", zoom: Number.isFinite(zoom) ? clamp(zoom, 1, MAX_STORED_ZOOM) : 1, x: unit(value?.x), y: unit(value?.y) };
+  // Placements saved before the background could be chosen have none: they get the default (blur).
+  return { fit: value?.fit === "cover" ? "cover" : "contain", zoom: Number.isFinite(zoom) ? clamp(zoom, 1, MAX_STORED_ZOOM) : 1, x: unit(value?.x), y: unit(value?.y), background: value?.background === "plain" ? "plain" : "blur" };
 }
 
-export function normalizePhotoFrame(value: Partial<PhotoFrame> | null | undefined): PhotoFrame {
+export function normalizePhotoFrame(value: Partial<PhotoFrame> | null | undefined): PhotoPlacement & { photo: Size | null; frame: Size | null } {
   return { ...normalizePlacement(value), photo: validSize(value?.photo), frame: validSize(value?.frame) };
 }
 
@@ -119,3 +125,29 @@ export function zoomPhoto(photo: Size, frame: Size, placement: PhotoPlacement, z
 
 // Two shapes (width / height) that are the same within 1%: pixel rounding, not a different photo or frame.
 export const sameShape = (a: Size, b: Size) => Math.abs((a.width / a.height) / (b.width / b.height) - 1) <= 0.01;
+
+// The blurred background of a frame: the same photo filling the frame (cut to its shape, centred), blurred and
+// slightly darkened so the photo itself stands out. Made by Cloudinary from ONE address that the studio shows and
+// the print file embeds (lib/pod/print-files.ts), so both show exactly the same picture.
+// `frame` is the frame's size in pixels at 300 dpi (calendar-layout.ts boxPixels, what the studio's frame is
+// made from). The image is 0.55 of that, about 165 dpi: within the print shop's 150–300 dpi, and a blurred
+// picture gains nothing from more pixels. The blur is applied at a small fixed size and then enlarged, so it looks
+// the same at every calendar size. Null for a photo that is not an upload from this shop (the studio then blurs
+// it in the browser; such photos are never in a print file).
+export const BACKGROUND_SCALE = 0.55;
+const BACKGROUND_BLUR_SIDE = 400;
+export const BACKGROUND_TRANSFORM = "e_blur:1500/e_brightness:-8";
+export function backgroundPixels(frame: Size): Size {
+  return { width: Math.max(1, Math.ceil(frame.width * BACKGROUND_SCALE)), height: Math.max(1, Math.ceil(frame.height * BACKGROUND_SCALE)) };
+}
+export function blurredBackgroundUrl(src: string, frame: Size): string | null {
+  const source = src.match(/^(https:\/\/res\.cloudinary\.com\/[^/]+\/image\/upload\/)(.+)$/);
+  if (!source || !validSize(frame)) return null;
+  const size = backgroundPixels(frame);
+  const landscape = frame.width >= frame.height;
+  const small = landscape ? { width: BACKGROUND_BLUR_SIDE, height: Math.max(1, Math.round((BACKGROUND_BLUR_SIDE * frame.height) / frame.width)) } : { width: Math.max(1, Math.round((BACKGROUND_BLUR_SIDE * frame.width) / frame.height)), height: BACKGROUND_BLUR_SIDE };
+  return `${source[1]}c_fill,g_center,w_${small.width},h_${small.height}/${BACKGROUND_TRANSFORM}/c_scale,w_${size.width},h_${size.height},b_white,q_60,f_jpg,cs_srgb/${source[2]}`;
+}
+
+// Whether the frame shows a blurred background behind this placement: only where the photo leaves part of it uncovered.
+export const showsBlurredBackground = (photo: Size, frame: Size, placement: Partial<PhotoPlacement> | null | undefined) => normalizePlacement(placement).background === "blur" && !placePhoto(photo, frame, placement).fillsFrame;

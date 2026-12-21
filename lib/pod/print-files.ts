@@ -2,12 +2,12 @@
 // needs and stored as its own file, separate from the customer's original upload.
 // Server only.
 import { createHash } from "crypto";
-import { normalizePlacement, placePhoto, type PhotoPlacement } from "@/lib/photo-frame";
+import { blurredBackgroundUrl, normalizePlacement, placePhoto, type PhotoPlacement } from "@/lib/photo-frame";
 import { cloudinaryObjectKey, uploadFileToCloudinary, uploadRemoteImageToCloudinary } from "@/lib/server/cloudinary";
 import { prisma } from "@/lib/server/prisma";
 import { CALENDAR_COVER_INDEX } from "@/lib/products";
 import { compositeFileUrl, isCloudinaryUrl, printFileUrl, type PrintSpec } from "./artwork";
-import { buildCalendarPdf, calendarLayout, calendarPageImages, calendarPreflight, CALENDAR_MAX_BYTES, CALENDAR_MAX_DPI, CALENDAR_MIN_DPI, CALENDAR_PAGES, CALENDAR_PDF_VERSION, validateCalendarPdf, type Box, type CalendarLanguage } from "./calendar-pdf";
+import { boxPixels, buildCalendarPdf, calendarLayout, calendarPageImages, calendarPreflight, CALENDAR_MAX_BYTES, CALENDAR_MAX_DPI, CALENDAR_MIN_DPI, CALENDAR_PAGES, CALENDAR_PDF_VERSION, validateCalendarPdf, type Box, type CalendarLanguage } from "./calendar-pdf";
 
 export type StoredFile = { url: string; width: number; height: number };
 export type UploadedFile = { width: number; height: number; mimeType: string; kind: string };
@@ -116,13 +116,24 @@ type PhotoProfile = { dpi: number; quality: number };
 
 // Where a photo goes on its calendar page and which part of it shows, from the same placement the studio preview
 // uses (lib/photo-frame.ts). `at` is in mm on the page; `crop` is in whole photo pixels, null for the whole photo.
+// `background`: the box gets the blurred background (the photo leaves part of it free and the customer kept the
+// default background), as the studio shows it.
 export function placeCalendarPhoto(photo: Size, box: Box, placement: Partial<PhotoPlacement> | null | undefined) {
   const placed = placePhoto(photo, box, placement);
   const at: Box = { x: box.x + placed.visible.x, y: box.y + placed.visible.y, width: placed.visible.width, height: placed.visible.height };
-  if (placed.wholePhoto) return { at, crop: null };
+  const background = !placed.fillsFrame && normalizePlacement(placement).background === "blur";
+  if (placed.wholePhoto) return { at, crop: null, box, background };
   const x = Math.min(photo.width - 1, Math.max(0, Math.round(placed.source.x)));
   const y = Math.min(photo.height - 1, Math.max(0, Math.round(placed.source.y)));
-  return { at, crop: { x, y, width: Math.max(1, Math.min(photo.width - x, Math.round(placed.source.width))), height: Math.max(1, Math.min(photo.height - y, Math.round(placed.source.height))) } };
+  return { at, crop: { x, y, width: Math.max(1, Math.min(photo.width - x, Math.round(placed.source.width))), height: Math.max(1, Math.min(photo.height - y, Math.round(placed.source.height))) }, box, background };
+}
+
+// The blurred background of a photo box: the same Cloudinary address the studio shows (lib/photo-frame.ts), for
+// the box's size at 300 dpi as the studio's frame is.
+export function calendarBackgroundUrl(url: string, box: Box) {
+  const address = blurredBackgroundUrl(url, boxPixels(box));
+  if (!address) throw new Error("A calendar photo is not an upload from this shop");
+  return address;
 }
 
 export function calendarPhotoUrl(url: string, place: ReturnType<typeof placeCalendarPhoto>, profile: PhotoProfile) {
@@ -146,7 +157,10 @@ async function photoSize(url: string): Promise<Size> {
 // The visible part of a photo at its print size, made by Cloudinary. A large transformation can answer 420 / 5xx or time out the first time
 // it is made: retried twice (1 s, 3 s). The answer must be a complete JPEG (the PDF builder checks it).
 async function boxPhoto(url: string, place: ReturnType<typeof placeCalendarPhoto>, profile: PhotoProfile) {
-  const address = calendarPhotoUrl(url, place, profile);
+  return cloudinaryJpeg(calendarPhotoUrl(url, place, profile));
+}
+
+async function cloudinaryJpeg(address: string) {
   let failure = "unknown error";
   for (let attempt = 1; attempt <= 3; attempt += 1) {
     try {
@@ -195,7 +209,11 @@ export async function buildCalendarFile(input: Omit<CalendarFileInput, "orderId"
     const key = calendarPhotoUrl(url, place, profile);
     const request = optimizedPhotos.get(key) ?? boxPhoto(url, place, profile);
     optimizedPhotos.set(key, request);
-    return { bytes: await request, at: place.at };
+    // The background does not depend on the image profile: fetched once per photo and box.
+    const backgroundKey = place.background ? calendarBackgroundUrl(url, place.box) : null;
+    const background = backgroundKey ? optimizedPhotos.get(backgroundKey) ?? cloudinaryJpeg(backgroundKey) : null;
+    if (backgroundKey && background) optimizedPhotos.set(backgroundKey, background);
+    return { bytes: await request, at: place.at, background: background ? await background : null };
   };
 
   let bytes: Uint8Array | null = null;

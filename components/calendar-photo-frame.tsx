@@ -1,7 +1,7 @@
 "use client";
 
 import { useRef } from "react";
-import { DEFAULT_PLACEMENT, coverZoom, maxZoom, movePhoto, placePhoto, viewZoom, zoomPhoto, type PhotoPlacement } from "@/lib/photo-frame";
+import { DEFAULT_PLACEMENT, blurredBackgroundUrl, coverZoom, maxZoom, movePhoto, placePhoto, viewZoom, zoomPhoto, type PhotoPlacement } from "@/lib/photo-frame";
 
 type Size = { width: number; height: number };
 
@@ -11,15 +11,21 @@ const KEY_STEP = 0.02;
 const ZOOM_STEP = 1.1;
 
 // A calendar photo in its frame, placed by lib/photo-frame.ts exactly as the print file places it. The frame has
-// the shape of the printed one and the same panel colour (lib/pod/calendar-pdf.ts PANEL) where the photo does not
-// reach. With onChange the photo can be dragged, pinched, or moved with the keyboard.
+// the shape of the printed one. Where the photo does not reach, it shows the blurred background the print file
+// embeds (the same Cloudinary image, lib/photo-frame.ts blurredBackgroundUrl) or, with background "plain", the
+// same panel colour (lib/pod/calendar-pdf.ts PANEL). With onChange the photo can be dragged, pinched, or moved
+// with the keyboard.
 export function CalendarPhotoFrame({ src, photo, frame, placement, onChange, alt, help }: { src: string; photo: Size | null; frame: Size; placement: PhotoPlacement; onChange?: (placement: PhotoPlacement) => void; alt: string; help?: string }) {
   const box = useRef<HTMLDivElement>(null);
   const pointers = useRef(new Map<number, { x: number; y: number }>());
   // Where the gesture began. It starts again whenever a finger is added or lifted.
   const start = useRef<{ placement: PhotoPlacement; zoom: number; x: number; y: number; distance: number } | null>(null);
   const editable = Boolean(onChange && photo);
-  const drawn = photo ? placePhoto(photo, frame, placement).drawn : null;
+  const placed = photo ? placePhoto(photo, frame, placement) : null;
+  const drawn = placed?.drawn ?? null;
+  // Only once the photo's size is known (until then it is shown whole on the panel colour).
+  const blurred = placed && !placed.fillsFrame && placement.background !== "plain";
+  const backgroundUrl = blurred ? blurredBackgroundUrl(src, frame) : null;
 
   const gesture = () => {
     const points = Array.from(pointers.current.values());
@@ -59,6 +65,12 @@ export function CalendarPhotoFrame({ src, photo, frame, placement, onChange, alt
     onPointerCancel={end}
     onKeyDown={press}
   >
+    {/* The blurred background (decorative). A photo that is not on Cloudinary yet is blurred by the browser instead. */}
+    {blurred && (backgroundUrl
+      // eslint-disable-next-line @next/next/no-img-element
+      ? <img data-testid="calendar-photo-background" src={backgroundUrl} alt="" aria-hidden draggable={false} className="pointer-events-none absolute inset-0 h-full w-full select-none object-cover" />
+      // eslint-disable-next-line @next/next/no-img-element
+      : <img data-testid="calendar-photo-background" src={src} alt="" aria-hidden draggable={false} className="pointer-events-none absolute inset-0 h-full w-full scale-110 select-none object-cover" style={{ filter: "blur(18px) brightness(0.92)" }} />)}
     {/* White behind the photo: a transparent PNG is printed on white. Until its size is known it is shown whole. */}
     {/* eslint-disable-next-line @next/next/no-img-element */}
     <img
@@ -82,6 +94,7 @@ export function CalendarPhotoControls({ photo, frame, placement, onChange, es }:
   const round = "focus-ring flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-[#dfd3cc] bg-white text-lg font-black text-[#182443] transition hover:border-[#ee5264] disabled:opacity-40";
   const pill = "focus-ring rounded-full border border-[#dfd3cc] bg-white px-3.5 py-2 text-[11px] font-black text-[#182443] transition hover:border-[#ee5264] disabled:opacity-40";
   const untouched = placement.fit === "contain" && placement.zoom === 1 && placement.x === 0.5 && placement.y === 0.5;
+  const blur = placement.background !== "plain";
   return <div data-preview-exclude className="mb-4 rounded-2xl bg-white/80 p-3.5">
     <div className="flex items-center gap-3">
       <button type="button" className={round} onClick={() => to(zoom / ZOOM_STEP)} disabled={zoom <= 1} aria-label={es ? "Alejar" : "Diminuir zoom"}>−</button>
@@ -90,9 +103,15 @@ export function CalendarPhotoControls({ photo, frame, placement, onChange, es }:
       <button type="button" className={round} onClick={() => to(zoom * ZOOM_STEP)} disabled={zoom >= limit} aria-label={es ? "Acercar" : "Aumentar zoom"}>+</button>
     </div>
     <div className="mt-3 flex flex-wrap justify-center gap-2">
-      <button type="button" className={pill} onClick={() => onChange(DEFAULT_PLACEMENT)} disabled={untouched}>{es ? "Restablecer (foto completa)" : "Repor (foto completa)"}</button>
+      {/* Resets the position and zoom; the chosen background stays. */}
+      <button type="button" className={pill} onClick={() => onChange({ ...DEFAULT_PLACEMENT, background: placement.background })} disabled={untouched}>{es ? "Restablecer (foto completa)" : "Repor (foto completa)"}</button>
       <button type="button" className={pill} onClick={() => onChange({ ...zoomPhoto(photo, frame, placement, fill), fit: "cover", zoom: 1 })} disabled={placed.fillsFrame && Math.abs(zoom - fill) < 1e-6}>{es ? "Rellenar el marco" : "Preencher a moldura"}</button>
     </div>
-    <p className="mt-2.5 text-center text-[11px] leading-5 text-[#737b90]">{placed.wholePhoto ? (es ? "Tu foto se imprime completa. Arrástrala o usa el zoom para colocarla a tu gusto." : "A tua foto é impressa completa. Arrasta-a ou usa o zoom para a colocares ao teu gosto.") : (es ? "Lo que queda fuera del marco no se imprime. Arrastra la foto para elegir qué se ve." : "O que fica fora da moldura não é impresso. Arrasta a foto para escolheres o que se vê.")}</p>
+    {/* What fills the frame around the photo: only shown while the photo leaves part of the frame free. */}
+    {!placed.fillsFrame && <div role="group" aria-label={es ? "Fondo alrededor de la foto" : "Fundo à volta da foto"} className="mt-2.5 flex justify-center gap-1.5">
+      <button type="button" aria-pressed={blur} className={`${pill} ${blur ? "border-[#182443] bg-[#182443] text-white hover:border-[#182443]" : ""}`} onClick={() => onChange({ ...placement, background: "blur" })}>{es ? "Fondo difuminado" : "Fundo desfocado"}</button>
+      <button type="button" aria-pressed={!blur} className={`${pill} ${!blur ? "border-[#182443] bg-[#182443] text-white hover:border-[#182443]" : ""}`} onClick={() => onChange({ ...placement, background: "plain" })}>{es ? "Fondo liso" : "Fundo liso"}</button>
+    </div>}
+    <p className="mt-2.5 text-center text-[11px] leading-5 text-[#737b90]">{placed.wholePhoto ? (es ? `Tu foto se imprime completa${placed.fillsFrame ? "" : blur ? ", con un fondo difuminado de la misma foto alrededor" : ", con un fondo liso alrededor"}. Arrástrala o usa el zoom para colocarla a tu gusto.` : `A tua foto é impressa completa${placed.fillsFrame ? "" : blur ? ", com um fundo desfocado da mesma foto à volta" : ", com um fundo liso à volta"}. Arrasta-a ou usa o zoom para a colocares ao teu gosto.`) : (es ? "Lo que queda fuera del marco no se imprime. Arrastra la foto para elegir qué se ve." : "O que fica fora da moldura não é impresso. Arrasta a foto para escolheres o que se vê.")}</p>
   </div>;
 }

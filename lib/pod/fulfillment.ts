@@ -28,7 +28,8 @@ import { checkCalendarFile, pdfDeliverable, renderCalendarFile, renderCompositeF
 import { boxPixels, calendarLayout, CALENDAR_PDF_VERSION, monthName, type CalendarLanguage } from "./calendar-pdf";
 import { podAdapter } from "./providers";
 import { isDryRunOrder } from "./provider-guard";
-import { mergeTracking, readTracking, resolveItems, trackingDates, withStatusChange } from "./tracking";
+import { mergeEvents, mergeManual, mergeTracking, readTracking, resolveItems, trackingDates, withStatusChange, type ManualSubmission, type TrackingInfo } from "./tracking";
+import { GELATO_GONE_STATUS } from "./providers/gelato";
 import type { PodFulfillmentStatus, PodIssue, PodMode, ProviderOrderState, Recipient, SubmissionLine } from "./types";
 
 const PAID_ORDER = ["PAID", "PROCESSING", "SHIPPED", "DELIVERED"] as const;
@@ -259,7 +260,7 @@ export async function planItem(item: OrderItem, previous: ArtworkSlot[], fixedPr
         // photos could be placed have none: every photo is then shown whole.
         const savedFrames = Array.isArray(product.photoFrames) ? product.photoFrames : [];
         const frames = Array.from({ length: MAX_SELECTION_PHOTOS }, (_, index) => (savedFrames[index] && typeof savedFrames[index] === "object" ? normalizePhotoFrame(savedFrames[index] as Partial<PhotoFrame>) : null));
-        const placed = frames.flatMap((frame, index) => (frame ? [`${index}:${frame.fit},${frame.zoom},${frame.x},${frame.y}`] : []));
+        const placed = frames.flatMap((frame, index) => (frame ? [`${index}:${frame.fit},${frame.zoom},${frame.x},${frame.y},${frame.background}`] : []));
         // The studio shows next year's calendar (CalendarStudio); the order's date stands for the day it was designed.
         const year = item.createdAt.getFullYear() + 1;
         const language = await calendarLanguage(item.orderId);
@@ -566,6 +567,12 @@ export type SubmitResult = { ok: boolean; status: PodFulfillmentStatus; message?
 export async function submitFulfillment(fulfillmentId: string, { allowWarnings = false } = {}): Promise<SubmitResult> {
   const fulfillment = await prisma.podFulfillment.findUnique({ where: { id: fulfillmentId }, include: { items: true, order: true } });
   if (!fulfillment) return { ok: false, status: "FAILED", message: "Print order not found" };
+  // Placed by hand at the shop: never sent from here (an automatic retry would make a second order).
+  const byHand = sentByHandRefusal(fulfillment);
+  if (byHand) {
+    if (fulfillment.nextAttemptAt) await prisma.podFulfillment.update({ where: { id: fulfillmentId }, data: { nextAttemptAt: null } });
+    return { ok: false, status: fulfillment.status, message: byHand };
+  }
   const ownMode: PodMode = fulfillment.mode === "live" ? "live" : "draft";
   const refusal = await sendRefusal(fulfillment.orderId, ownMode);
   if (refusal) return { ok: false, status: fulfillment.status, message: refusal };
@@ -619,6 +626,8 @@ export async function submitFulfillment(fulfillmentId: string, { allowWarnings =
 export async function confirmDraft(fulfillmentId: string): Promise<SubmitResult> {
   const fulfillment = await prisma.podFulfillment.findUnique({ where: { id: fulfillmentId } });
   if (!fulfillment?.providerOrderId || fulfillment.mode !== "draft" || fulfillment.status !== "SUBMITTED") return { ok: false, status: fulfillment?.status ?? "FAILED", message: "Only a sent draft can be confirmed" };
+  const byHand = sentByHandRefusal(fulfillment);
+  if (byHand) return { ok: false, status: fulfillment.status, message: byHand };
   if (podMode() !== "live") return { ok: false, status: fulfillment.status, message: "Set POD_ORDER_MODE=live before confirming drafts for production" };
   // A draft becomes a real, paid print order: only for an order whose payment is recorded as live. Drafts made
   // for test payments (and older payments without a recorded environment) are never confirmed.
@@ -650,6 +659,8 @@ function previousOrderDead(provider: PodProvider, state: ProviderOrderState) {
 export async function resendFulfillment(fulfillmentId: string): Promise<SubmitResult> {
   const fulfillment = await prisma.podFulfillment.findUnique({ where: { id: fulfillmentId } });
   if (!fulfillment) return { ok: false, status: "FAILED", message: "Print order not found" };
+  const byHand = sentByHandRefusal(fulfillment);
+  if (byHand) return { ok: false, status: fulfillment.status, message: byHand };
   const label = podProviderLabel(fulfillment.provider);
   const previousId = fulfillment.providerOrderId;
   if (!previousId) return { ok: false, status: fulfillment.status, message: "The print shop never accepted this print order: use “Retry now” instead" };
@@ -690,7 +701,7 @@ export async function resendFulfillment(fulfillmentId: string): Promise<SubmitRe
   }
   const note = `Resent as ${reference}: ${label} order ${previousId} (${previous.providerStatus}) was not produced`;
   const before = readTracking(fulfillment.tracking);
-  const tracking = { shipments: [], estimatedDelivery: null, expectedDispatch: null, history: [...(before.history || []), { at: new Date().toISOString(), description: note, location: null }].slice(-50) };
+  const tracking: TrackingInfo = { shipments: [], estimatedDelivery: null, expectedDispatch: null, history: [...(before.history || []), { at: new Date().toISOString(), description: note, location: null }].slice(-50), ...(before.manual?.length ? { manual: before.manual } : {}) };
   try {
     const claimed = await prisma.podFulfillment.updateMany({
       where: { id: fulfillmentId, status: fulfillment.status, providerOrderId: previousId },
@@ -744,6 +755,8 @@ export async function takeOverFulfillment(fulfillmentId: string): Promise<Submit
   if (!fulfillment) return { ok: false, status: "FAILED", message: "Print order not found" };
   if (podMode() !== "live") return { ok: false, status: fulfillment.status, message: "Only the live site can take over a print order" };
   if (fulfillment.mode !== "draft") return { ok: false, status: fulfillment.status, message: "This is already a live print order" };
+  const byHand = sentByHandRefusal(fulfillment);
+  if (byHand) return { ok: false, status: fulfillment.status, message: byHand };
   if ((await paymentState(fulfillment.orderId, "live")) !== "verified") return { ok: false, status: fulfillment.status, message: "Only a print order whose payment is recorded as live can be taken over; this one was paid in test mode (or before payment environments were recorded)" };
   if (!strandedInTest(fulfillment, "verified")) return { ok: false, status: fulfillment.status, message: `A print order that is ${fulfillment.status.toLowerCase().replace("_", " ")} cannot be taken over` };
   const label = podProviderLabel(fulfillment.provider);
@@ -781,6 +794,103 @@ export async function takeOverFulfillment(fulfillmentId: string): Promise<Submit
   if (claimed.count !== 1) return { ok: false, status: fulfillment.status, message: "Its state changed meanwhile; refresh and try again" };
   logPod("print order taken over by the live site", { fulfillmentId, provider: fulfillment.provider, previousId });
   return { ok: true, status: "FAILED", message: next };
+}
+
+// ── Orders placed by hand ────────────────────────────────────────────────────
+
+// The orders an admin placed by hand at the print shop for this print order (oldest first).
+export const handPlaced = (fulfillment: { tracking: Prisma.JsonValue | null }) => readTracking(fulfillment.tracking).manual ?? [];
+
+// Why this site must not send a print order to the shop itself: an admin placed it there by hand.
+export function sentByHandRefusal(fulfillment: { provider: PodProvider; tracking: Prisma.JsonValue | null }): string | null {
+  const last = handPlaced(fulfillment).pop();
+  if (!last) return null;
+  const label = podProviderLabel(fulfillment.provider);
+  return `This print order was placed by hand at ${label} (order ${last.providerOrderId}, ${last.submittedAt.slice(0, 10)}${last.recordedBy.email ? `, recorded by ${last.recordedBy.email}` : ""}). This site never sends it again: make any further order in the ${label} dashboard and record it here.`;
+}
+
+// Order ids as the shops show them: Gelato uses UUIDs.
+const PROVIDER_ORDER_ID: Partial<Record<PodProvider, RegExp>> = { GELATO: /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i };
+const ANY_ORDER_ID = /^[A-Za-z0-9][A-Za-z0-9_.:-]{2,119}$/;
+// Not produced yet: a hand-placed order is this print order's own order from then on.
+const HAND_PLACEABLE: PodFulfillmentStatus[] = ["NEEDS_ATTENTION", "READY", "FAILED", "CANCELLED"];
+
+// dateOnly: the admin gave a calendar day (the form's date field), not a moment: it is checked as a whole day.
+export type ManualSubmissionInput = { providerOrderId: string; submittedAt: Date; dateOnly?: boolean; note?: string | null };
+export type RecordedBy = ManualSubmission["recordedBy"];
+
+// Records an order an admin placed by hand in the print shop's dashboard (e.g. with a corrected print file).
+// Nothing is sent to the shop, nothing is cancelled and the payment is never touched; the shop is only asked
+// (read only) whether the order exists. From then on this site never sends, resends or confirms this print
+// order (sentByHandRefusal), so an automatic retry can never make a second order.
+// - Not produced yet (waiting, held, failed, cancelled, or a test environment's draft): the print order follows
+//   the hand-placed order from now on (live, status and tracking from the shop). Its previous shop order is
+//   kept in the record and the history.
+// - Produced or being produced (sent, in production, shipped, delivered): recorded as a replacement beside it;
+//   the print order, its shop order, its dates and its history stay as they are.
+// Only on the live site, for an order paid with a live payment.
+export async function recordManualSubmission(fulfillmentId: string, input: ManualSubmissionInput, by: RecordedBy): Promise<SubmitResult & { kind?: ManualSubmission["kind"] }> {
+  const fulfillment = await prisma.podFulfillment.findUnique({ where: { id: fulfillmentId }, include: { order: { select: { createdAt: true, number: true } } } });
+  if (!fulfillment) return { ok: false, status: "FAILED", message: "Print order not found" };
+  const refuse = (message: string) => ({ ok: false, status: fulfillment.status, message });
+  const label = podProviderLabel(fulfillment.provider);
+  if (podMode() !== "live") return refuse("Orders placed by hand are recorded on the live site only");
+  const providerOrderId = input.providerOrderId.trim();
+  if (!(PROVIDER_ORDER_ID[fulfillment.provider] ?? ANY_ORDER_ID).test(providerOrderId)) return refuse(fulfillment.provider === "GELATO" ? "That is not a Gelato order id (it looks like 1a2b3c4d-1a2b-1a2b-1a2b-1a2b3c4d5e6f): copy it from the order's page in the Gelato dashboard" : `That does not look like a ${label} order id`);
+  const submittedAt = input.submittedAt;
+  if (Number.isNaN(submittedAt.getTime())) return refuse("Give the date the order was placed");
+  // A day is compared as a day, wherever the admin is: today is never "in the future" (up to UTC+14), and the day
+  // the customer ordered is never "before the order" (down to UTC−12), whatever the hour.
+  const day = (at: number) => new Date(at).toISOString().slice(0, 10);
+  const future = input.dateOnly ? day(submittedAt.getTime()) > day(Date.now() + 14 * 3_600_000) : submittedAt.getTime() > Date.now() + 10 * 60_000;
+  const early = input.dateOnly ? day(submittedAt.getTime()) < day(fulfillment.order.createdAt.getTime() - 12 * 3_600_000) : submittedAt.getTime() < fulfillment.order.createdAt.getTime() - 60_000;
+  if (future) return refuse("The date the order was placed cannot be in the future");
+  if (early) return refuse(`The date the order was placed is before the customer's order ${fulfillment.order.number}`);
+  if (fulfillment.status === "SUBMITTING") return refuse("It is being sent right now; try again in a minute");
+  if ((await paymentState(fulfillment.orderId, "live")) !== "verified") return refuse("Only a print order of a customer's order paid with a live payment can be recorded");
+  const recorded = handPlaced(fulfillment);
+  if (providerOrderId === fulfillment.providerOrderId || recorded.some((entry) => entry.providerOrderId === providerOrderId)) return refuse(`${label} order ${providerOrderId} is already recorded for this print order`);
+  // One shop order belongs to one print order: a second record of it would follow the same order twice.
+  const elsewhere = await prisma.podFulfillment.findFirst({ where: { id: { not: fulfillmentId }, OR: [{ providerOrderId }, { tracking: { path: ["manual"], array_contains: [{ providerOrderId }] } }] }, select: { order: { select: { number: true } } } });
+  if (elsewhere) return refuse(`${label} order ${providerOrderId} is already recorded for order ${elsewhere.order.number}`);
+
+  // Read only: does the shop know this order, and in which state is it? A shop that cannot be asked right now
+  // does not stop the record (shown as "not checked").
+  let providerStatus: string | null = null;
+  const adapter = podAdapter(fulfillment.provider);
+  if (!podEnvironmentProblem() && !adapter.configurationProblem("live")) {
+    try {
+      const state = await adapter.fetchStatus(providerOrderId, "live");
+      if (!state || (fulfillment.provider === "GELATO" && state.providerStatus === GELATO_GONE_STATUS)) return refuse(`${label} has no order ${providerOrderId}: check the id in the ${label} dashboard`);
+      providerStatus = state.providerStatus || null;
+    } catch (reason) {
+      if (reason instanceof PodApiError && reason.status === 404) return refuse(`${label} has no order ${providerOrderId}: check the id in the ${label} dashboard`);
+      logPod("hand-placed order not checked", { fulfillmentId, provider: fulfillment.provider, message: reason instanceof Error ? reason.message : "unknown error" });
+    }
+  }
+
+  const produced = !HAND_PLACEABLE.includes(fulfillment.status) || Boolean(fulfillment.shippedAt);
+  // A test environment's draft that never became a real order is not produced either (strandedInTest).
+  const kind: ManualSubmission["kind"] = produced && !(fulfillment.mode === "draft" && strandedInTest(fulfillment, "verified")) ? "replacement" : "order";
+  const now = new Date();
+  const entry: ManualSubmission = { providerOrderId, kind, submittedAt: submittedAt.toISOString(), recordedAt: now.toISOString(), recordedBy: by, replaces: fulfillment.providerOrderId, providerStatus, note: input.note?.trim().slice(0, 500) || null };
+  const who = by.email ? ` (recorded by ${by.email})` : "";
+  const description = kind === "order"
+    ? `Placed by hand at ${label} as order ${providerOrderId}${who}${fulfillment.providerOrderId ? `; replaces ${label} order ${fulfillment.providerOrderId} (${fulfillment.providerStatus || fulfillment.status.toLowerCase()})` : ""}`
+    : `Replacement placed by hand at ${label} as order ${providerOrderId}${who}; this print order still follows ${label} order ${fulfillment.providerOrderId ?? "—"}`;
+  const before = readTracking(fulfillment.tracking);
+  const tracking: TrackingInfo = { ...before, history: mergeEvents(before.history || [], [{ at: entry.recordedAt, description: description.slice(0, 300), location: null }]).slice(-50), manual: mergeManual(before.manual, [entry]) };
+  // Claimed on the state read above: a sync, a send or another record meanwhile makes this one refuse.
+  const claimed = await prisma.podFulfillment.updateMany({
+    where: { id: fulfillmentId, status: fulfillment.status, mode: fulfillment.mode, providerOrderId: fulfillment.providerOrderId, updatedAt: fulfillment.updatedAt },
+    data: kind === "order"
+      ? { mode: "live", status: "SUBMITTED", providerOrderId, providerStatus, submittedAt, nextAttemptAt: null, lastError: null, lastSyncedAt: null, lastResponse: Prisma.JsonNull, carrier: null, trackingNumber: null, trackingUrl: null, tracking: tracking as unknown as Prisma.InputJsonValue }
+      : { nextAttemptAt: null, tracking: tracking as unknown as Prisma.InputJsonValue },
+  });
+  if (claimed.count !== 1) return refuse("Its state changed meanwhile; refresh and try again");
+  logPod("hand-placed order recorded", { fulfillmentId, provider: fulfillment.provider, providerOrderId, kind, replaces: fulfillment.providerOrderId });
+  if (kind === "order") await syncOrderStatus(fulfillment.orderId);
+  return { ok: true, status: kind === "order" ? "SUBMITTED" : fulfillment.status, kind, message: kind === "order" ? `Recorded: this print order now follows ${label} order ${providerOrderId}` : `Recorded as a replacement; this print order still follows ${label} order ${fulfillment.providerOrderId ?? "—"}` };
 }
 
 // Cancels a print order. One not sent yet is simply marked cancelled (it is never sent); one sent is

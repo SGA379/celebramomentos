@@ -1,7 +1,8 @@
 // Where a calendar photo sits in its frame (lib/photo-frame.ts): the same code places it in the studio preview and
 // in the print file.
 import { describe, expect, it } from "vitest";
-import { DEFAULT_PLACEMENT, MAX_STORED_ZOOM, coverZoom, maxZoom, movePhoto, normalizePhotoFrame, normalizePlacement, placePhoto, sameShape, viewZoom, zoomPhoto, type PhotoPlacement } from "@/lib/photo-frame";
+import { BACKGROUND_SCALE, DEFAULT_PLACEMENT, MAX_STORED_ZOOM, backgroundPixels, blurredBackgroundUrl, coverZoom, maxZoom, movePhoto, normalizePhotoFrame, normalizePlacement, placePhoto, sameShape, showsBlurredBackground, viewZoom, zoomPhoto, type PhotoPlacement } from "@/lib/photo-frame";
+import { boxPixels, calendarLayout } from "@/lib/pod/calendar-layout";
 
 const FRAME = { width: 1650, height: 1000 };
 const PHOTOS = {
@@ -59,7 +60,7 @@ describe.each(Object.entries(PHOTOS))("%s photo", (_name, photo) => {
   });
 
   it("follows the pointer exactly until an edge, and no further", () => {
-    const start: PhotoPlacement = { fit: "cover", zoom: 1.5, x: 0.5, y: 0.5 };
+    const start: PhotoPlacement = { fit: "cover", zoom: 1.5, x: 0.5, y: 0.5, background: "blur" };
     const before = placePhoto(photo, FRAME, start).drawn;
     const after = placePhoto(photo, FRAME, movePhoto(photo, FRAME, start, 7, -5)).drawn;
     expect(after.x - before.x).toBeCloseTo(7, 6);
@@ -72,7 +73,7 @@ describe.each(Object.entries(PHOTOS))("%s photo", (_name, photo) => {
   it("zooms in and out around the middle of the frame and returns to the whole photo", () => {
     const filled = { ...zoomPhoto(photo, FRAME, DEFAULT_PLACEMENT, coverZoom(photo, FRAME)) };
     expect(placePhoto(photo, FRAME, filled).fillsFrame).toBe(true);
-    const start: PhotoPlacement = { fit: "cover", zoom: 1.5, x: 0.4, y: 0.6 };
+    const start: PhotoPlacement = { fit: "cover", zoom: 1.5, x: 0.4, y: 0.6, background: "plain" };
     const middle = (placement: PhotoPlacement) => { const { source } = placePhoto(photo, FRAME, placement); return [source.x + source.width / 2, source.y + source.height / 2]; };
     const closer = zoomPhoto(photo, FRAME, start, viewZoom(photo, FRAME, start) * 1.4);
     middle(closer).forEach((value, axis) => expect(value).toBeCloseTo(middle(start)[axis], 3));
@@ -84,18 +85,72 @@ describe.each(Object.entries(PHOTOS))("%s photo", (_name, photo) => {
 describe("saved placements", () => {
   it("repairs missing or damaged values instead of failing, to the whole centred photo", () => {
     expect(normalizePlacement(null)).toEqual(DEFAULT_PLACEMENT);
-    expect(normalizePlacement({ fit: "stretch" as never, zoom: Number.NaN, x: -3, y: 9 })).toEqual({ fit: "contain", zoom: 1, x: 0, y: 1 });
+    expect(normalizePlacement({ fit: "stretch" as never, zoom: Number.NaN, x: -3, y: 9 })).toEqual({ fit: "contain", zoom: 1, x: 0, y: 1, background: "blur" });
     expect(normalizePlacement({ zoom: 1e9 }).zoom).toBe(MAX_STORED_ZOOM);
-    expect(normalizePhotoFrame({ fit: "cover", zoom: 2, x: 0.1, y: 0.2, photo: { width: 0, height: 5 }, frame: { width: 10, height: 5 } })).toEqual({ fit: "cover", zoom: 2, x: 0.1, y: 0.2, photo: null, frame: { width: 10, height: 5 } });
+    expect(normalizePhotoFrame({ fit: "cover", zoom: 2, x: 0.1, y: 0.2, photo: { width: 0, height: 5 }, frame: { width: 10, height: 5 } })).toEqual({ fit: "cover", zoom: 2, x: 0.1, y: 0.2, background: "blur", photo: null, frame: { width: 10, height: 5 } });
   });
 
   it("gives the same picture in a frame of the same shape at any size (screen and print)", () => {
     const photo = PHOTOS["phone portrait"];
-    const placement: PhotoPlacement = { fit: "contain", zoom: 2.2, x: 0.3, y: 0.15 };
+    const placement: PhotoPlacement = { fit: "contain", zoom: 2.2, x: 0.3, y: 0.15, background: "blur" };
     const screen = placePhoto(photo, { width: 330, height: 200 }, placement);
     const print = placePhoto(photo, { width: 184.8, height: 112 }, placement);
     for (const key of ["x", "y", "width", "height"] as const) expect(print.source[key]).toBeCloseTo(screen.source[key], 3);
     expect(sameShape({ width: 330, height: 200 }, { width: 184.8, height: 112 })).toBe(true);
     expect(sameShape({ width: 330, height: 200 }, { width: 200, height: 330 })).toBe(false);
+  });
+});
+
+describe("the background around a photo that does not fill its frame", () => {
+  const upload = "https://res.cloudinary.com/demo/image/upload/v17/celebramomentos/customer_upload/2026-12-01/photo.jpg";
+
+  it("is the blurred photo by default, also for placements saved before it could be chosen, and plain only when chosen", () => {
+    expect(DEFAULT_PLACEMENT.background).toBe("blur");
+    expect(normalizePlacement({ fit: "contain", zoom: 1, x: 0.5, y: 0.5 }).background).toBe("blur");
+    expect(normalizePlacement({ background: "plain" }).background).toBe("plain");
+    expect(normalizePlacement({ background: "sepia" as never }).background).toBe("blur");
+    expect(normalizePhotoFrame({ background: "plain", photo: null, frame: null }).background).toBe("plain");
+  });
+
+  it("is kept when the photo is moved or zoomed", () => {
+    const photo = PHOTOS["phone portrait"];
+    const plain: PhotoPlacement = { ...DEFAULT_PLACEMENT, background: "plain" };
+    expect(movePhoto(photo, FRAME, plain, 30, 0).background).toBe("plain");
+    expect(zoomPhoto(photo, FRAME, plain, 1.4).background).toBe("plain");
+    expect(zoomPhoto(photo, FRAME, DEFAULT_PLACEMENT, 1.4).background).toBe("blur");
+  });
+
+  it("only shows where the photo leaves part of the frame free", () => {
+    const portrait = PHOTOS["phone portrait"];
+    expect(showsBlurredBackground(portrait, FRAME, DEFAULT_PLACEMENT)).toBe(true);
+    expect(showsBlurredBackground(portrait, FRAME, { ...DEFAULT_PLACEMENT, background: "plain" })).toBe(false);
+    expect(showsBlurredBackground(portrait, FRAME, { ...DEFAULT_PLACEMENT, fit: "cover" })).toBe(false);
+    expect(showsBlurredBackground(PHOTOS["exactly the frame's shape"], FRAME, DEFAULT_PLACEMENT)).toBe(false);
+  });
+
+  it("is one Cloudinary address made from the frame's size: the blurred photo cut to the frame's shape", () => {
+    const frame = { width: 3087, height: 1871 };
+    const address = blurredBackgroundUrl(upload, frame)!;
+    expect(address).toBe("https://res.cloudinary.com/demo/image/upload/c_fill,g_center,w_400,h_242/e_blur:1500/e_brightness:-8/c_scale,w_1698,h_1030,b_white,q_60,f_jpg,cs_srgb/v17/celebramomentos/customer_upload/2026-12-01/photo.jpg");
+    // A tall frame (the cover of a narrow calendar) is blurred at the same fixed size along its long side.
+    expect(blurredBackgroundUrl(upload, { width: 1000, height: 2000 })).toContain("c_fill,g_center,w_200,h_400/");
+    expect(blurredBackgroundUrl("https://example.com/photo.jpg", frame)).toBeNull();
+    expect(blurredBackgroundUrl("blob:https://celebra-momentos.com/123", frame)).toBeNull();
+    expect(blurredBackgroundUrl(upload, { width: 0, height: 10 })).toBeNull();
+  });
+
+  it("prints within the print shop's 150–300 dpi on every calendar size, in the frame's shape", () => {
+    for (const page of [{ width: 210, height: 297 }, { width: 297, height: 420 }, { width: 148, height: 210 }, { width: 400, height: 400 }]) {
+      const layout = calendarLayout(page);
+      for (const box of [layout.month, layout.cover]) {
+        const pixels = backgroundPixels(boxPixels(box));
+        const dpiX = pixels.width / (box.width / 25.4);
+        const dpiY = pixels.height / (box.height / 25.4);
+        expect(dpiX).toBeGreaterThanOrEqual(150);
+        expect(dpiX).toBeLessThanOrEqual(300);
+        expect(Math.abs(dpiX / dpiY - 1)).toBeLessThan(0.01);
+        expect(dpiX).toBeCloseTo(300 * BACKGROUND_SCALE, -1);
+      }
+    }
   });
 });

@@ -75,10 +75,11 @@ describe("what the print shop will download", () => {
 });
 
 describe("the whole calendar pipeline with failures injected", () => {
-  // A photo of the size the transformation URL asks for (w_ / h_), like Cloudinary's c_fill.
+  // A photo of the size the transformation URL asks for, like Cloudinary: the last w_ / h_ is the final size (the
+  // blurred background is blurred at a small size first, then enlarged).
   const photoResponse = (url: string) => {
-    const width = Number(url.match(/w_(\d+)/)![1]);
-    const height = Number(url.match(/h_(\d+)/)![1]);
+    const width = Number([...url.matchAll(/w_(\d+)/g)].pop()![1]);
+    const height = Number([...url.matchAll(/h_(\d+)/g)].pop()![1]);
     return new Response(new Uint8Array(jpeg.encode({ data: Buffer.alloc(width * height * 4, 120), width, height }, 60).data), { status: 200 });
   };
 
@@ -100,10 +101,12 @@ describe("the whole calendar pipeline with failures injected", () => {
   it("makes, checks, uploads and verifies the file, retrying a failed photo download", async () => {
     const pipeline = await run((bytes) => new Response("%PDF-1.6", { status: 206, headers: { "content-range": `bytes 0-7/${bytes.byteLength}`, etag: `"${md5(bytes)}"` } }));
     const result = await pipeline.result;
-    expect(pipeline.photoCalls()).toBe(3); // December photo: failed once, then fetched; cover: same photo, fetched once
+    // December photo: failed once, then fetched; cover: same photo, fetched once; and the blurred background of
+    // each (the wide photo leaves part of both frames free), fetched once each.
+    expect(pipeline.photoCalls()).toBe(5);
     expect(result).toMatchObject({ pages: 14, dpi: 300, quality: 75, optimizationAttempts: 1, bytes: pipeline.uploaded()!.byteLength, md5: md5(pipeline.uploaded()!) });
     expect(Buffer.from(pipeline.uploaded()!.subarray(0, 8)).toString("latin1")).toBe("%PDF-1.6");
-    expect(upsert.mock.calls[0][0].create.metadata).toMatchObject({ pdfVersion: 5, md5: md5(pipeline.uploaded()!), uploadAttempts: 1, dpi: 300, quality: 75 });
+    expect(upsert.mock.calls[0][0].create.metadata).toMatchObject({ pdfVersion: 6, md5: md5(pipeline.uploaded()!), uploadAttempts: 1, dpi: 300, quality: 75 });
   }, 60_000);
 
   it("refuses a stored file that is not the one made (and saves nothing)", async () => {

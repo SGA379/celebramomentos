@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { AdminPageHeader, AdminShell } from "@/components/admin";
 import { OptionChips, Thumb } from "@/components/admin-ui";
+import { cloudinaryFilePath } from "@/lib/cloudinary-file";
 import { BrandLoader } from "@/components/loading";
 import { Price, Spinner, StatusBadge, Toast } from "@/components/site";
 import { podProviderLabel, POD_PROVIDER_LABELS, type PodProvider } from "@/lib/products";
@@ -16,7 +17,9 @@ type Slot = { unit: number; productRef: string | null; area: string; url: string
 type Item = { id: string; name: string; quantity: number; podProductRef: string | null; podArtwork: Slot[]; podIssues: Issue[]; card: CardCustomization | null; kind: string | null; photos: (string | null)[]; preview: string | null; detail: string | null; options: { name: string; value: string }[]; shipping: { state: "pending" | "shipped" | "delivered"; shipmentIds: string[] } | null };
 type TrackingEvent = { at: string | null; description: string; location: string | null };
 type Shipment = { id: string; carrier: string | null; service: string | null; trackingNumber: string | null; trackingUrl: string | null; status: string; shippedAt: string | null; deliveredAt: string | null; estimatedDelivery: { from: string | null; to: string | null } | null; location: string | null; items: { itemId: string | null; sku?: string | null; quantity: number | null }[]; events: TrackingEvent[] };
-type Tracking = { shipments: Shipment[]; estimatedDelivery: { from: string | null; to: string | null } | null; expectedDispatch: string | null; history?: TrackingEvent[] };
+// An order an admin placed by hand at the print shop (lib/pod/tracking.ts ManualSubmission).
+type Manual = { providerOrderId: string; kind: "order" | "replacement"; submittedAt: string; recordedAt: string; recordedBy: { id: string | null; email: string | null; name: string | null }; replaces: string | null; providerStatus: string | null; note: string | null };
+type Tracking = { shipments: Shipment[]; estimatedDelivery: { from: string | null; to: string | null } | null; expectedDispatch: string | null; history?: TrackingEvent[]; manual?: Manual[] };
 type Fulfillment = {
   id: string; provider: string; status: string; mode: string; stranded: boolean; reference: string; providerOrderId: string | null; providerStatus: string | null;
   carrier: string | null; trackingNumber: string | null; trackingUrl: string | null; attempts: number; lastError: string | null; nextAttemptAt: string | null;
@@ -36,6 +39,9 @@ const day = (value: string | null) => (value ? new Date(value).toLocaleDateStrin
 const dateRange = (range: { from: string | null; to: string | null } | null) => (range ? [day(range.from), day(range.to)].filter(Boolean).filter((value, index, list) => list.indexOf(value) === index).join(" – ") || null : null);
 const SHIPMENT_LABEL: Record<string, string> = { pending: "Being prepared", shipped: "Shipped", in_transit: "In transit", delivered: "Delivered", returned: "Returned", cancelled: "Cancelled", unknown: "Unknown" };
 const SHIPMENT_TONE: Record<string, "green" | "amber" | "rose" | "slate"> = { pending: "slate", shipped: "green", in_transit: "green", delivered: "green", returned: "rose", cancelled: "rose", unknown: "slate" };
+// Downloads go through the admin API (lib/server/cloudinary.ts): the file exactly as stored, never a re-encoded copy.
+const downloadHref = (itemId: string, url: string) => `/api/admin/pod/download?item=${encodeURIComponent(itemId)}&url=${encodeURIComponent(url)}`;
+const photosZipHref = (itemId: string) => `/api/admin/pod/download?item=${encodeURIComponent(itemId)}&all=photos`;
 // Delivery column: delivered date, else the shop's estimate.
 const deliveryText = (item: Fulfillment) => (item.deliveredAt ? `Delivered ${day(item.deliveredAt)}` : dateRange(item.tracking.estimatedDelivery) ? `Est. ${dateRange(item.tracking.estimatedDelivery)}` : "—");
 
@@ -110,7 +116,7 @@ export default function AdminFulfillmentPage() {
         : <div className="overflow-x-auto"><table className="w-full min-w-[1040px] text-left"><thead><tr className="border-b border-[#e4e7ee] bg-[#fafbfc] text-[10px] uppercase tracking-[.14em] text-[#9297a4]"><th className="px-5 py-3">Order</th><th className="px-5 py-3">Print shop</th><th className="px-5 py-3">Status</th><th className="px-5 py-3">Shop order</th><th className="px-5 py-3">Tracking</th><th className="px-5 py-3">Delivery</th><th className="px-5 py-3">Last problem</th></tr></thead>
           <tbody>{data.fulfillments.map((item) => <tr key={item.id} onClick={() => setSelectedId(item.id)} className="cursor-pointer border-b border-[#eef0f4] text-sm hover:bg-[#fafbfc]">
             <td className="px-5 py-4"><span className="block font-black">{item.order.number}</span><span className="block text-[11px] text-[#9297a4]">{item.order.email} · {date(item.order.createdAt)}</span></td>
-            <td className="whitespace-nowrap px-5 py-4 font-bold">{podProviderLabel(item.provider)}{item.mode === "draft" && <span className="ml-2 rounded bg-[#fff6e0] px-1.5 py-0.5 text-[10px] font-black text-[#8a5a00]">DRAFT</span>}{item.stranded && <span className="ml-1 rounded bg-[#fff0e8] px-1.5 py-0.5 text-[10px] font-black text-[#c94758]">PAID, NOT SENT</span>}</td>
+            <td className="whitespace-nowrap px-5 py-4 font-bold">{podProviderLabel(item.provider)}{item.mode === "draft" && <span className="ml-2 rounded bg-[#fff6e0] px-1.5 py-0.5 text-[10px] font-black text-[#8a5a00]">DRAFT</span>}{item.stranded && <span className="ml-1 rounded bg-[#fff0e8] px-1.5 py-0.5 text-[10px] font-black text-[#c94758]">PAID, NOT SENT</span>}{item.tracking.manual?.length ? <span className="ml-1 rounded bg-[#e8f5ed] px-1.5 py-0.5 text-[10px] font-black text-[#24714b]" title={item.tracking.manual.map((entry) => `${entry.providerOrderId} · ${day(entry.submittedAt)}`).join("\n")}>{item.tracking.manual.some((entry) => entry.kind === "order") ? "SENT BY HAND" : "REPLACEMENT BY HAND"}</span> : null}</td>
             <td className="whitespace-nowrap px-5 py-4"><StatusBadge tone={STATUS_TONE[item.status]}>{STATUS_LABEL[item.status]}</StatusBadge></td>
             <td className="px-5 py-4 text-xs"><span className="block font-bold">{item.providerOrderId || "—"}</span><span className="text-[#9297a4]">{item.providerStatus || ""}</span></td>
             <td className="px-5 py-4 text-xs">{item.trackingUrl ? <a href={item.trackingUrl} target="_blank" rel="noreferrer" onClick={(event) => event.stopPropagation()} className="font-black text-[#ee5264] underline">{item.trackingNumber || "Track"}</a> : item.trackingNumber || "—"}
@@ -132,8 +138,10 @@ function Detail({ item, mode, busy, onClose, act, onToast }: { item: Fulfillment
   // A print order the shop already has (and failed or cancelled) is not sent again under the same reference:
   // it is resent as a new order after the cause is fixed.
   // A test (draft) print order is never sent from the live site; a stranded one is taken over first.
-  const canSend = !item.stranded && !item.providerOrderId && (item.status === "READY" || item.status === "FAILED" || (item.status === "NEEDS_ATTENTION" && onlyWarnings));
-  const canResend = !item.stranded && Boolean(item.providerOrderId) && ["FAILED", "CANCELLED"].includes(item.status) && !item.shippedAt;
+  // Placed by hand at the shop: this site never sends it again (lib/pod/fulfillment.ts sentByHandRefusal).
+  const byHand = Boolean(item.tracking.manual?.length);
+  const canSend = !byHand && !item.stranded && !item.providerOrderId && (item.status === "READY" || item.status === "FAILED" || (item.status === "NEEDS_ATTENTION" && onlyWarnings));
+  const canResend = !byHand && !item.stranded && Boolean(item.providerOrderId) && ["FAILED", "CANCELLED"].includes(item.status) && !item.shippedAt;
   const address = item.order.shippingAddress || {};
   const button = (label: string, text: string, payload: Record<string, unknown>, success: string, tone = "bg-[#182443] text-white", confirm?: string) => <button type="button" disabled={Boolean(busy)} onClick={() => { if (confirm && !window.confirm(confirm)) return; void act(label, payload, success); }} className={`inline-flex items-center gap-2 rounded-full px-4 py-2.5 text-xs font-black disabled:opacity-50 ${tone}`}>{busy === label && <Spinner size={13} />}{text}</button>;
 
@@ -158,13 +166,15 @@ function Detail({ item, mode, busy, onClose, act, onToast }: { item: Fulfillment
       {item.stranded && <div className="mt-4 rounded-xl bg-[#fff6e0] p-3 text-xs text-[#8a5a00]"><p className="font-black">The customer paid for this order, but a test environment holds its print order.</p><p className="mt-1">The live site cannot send, resend or refresh it until you take it over. Taking it over sends nothing and does not touch the payment; it is refused if {podProviderLabel(item.provider)} could still produce the old order.</p></div>}
 
       <div className="mt-5 flex flex-wrap gap-2">
-        {item.stranded && button("take-over", "Take over on the live site", { action: "take_over", id: item.id }, "Taken over: check the print files, then send it", "bg-[#ee5264] text-white", `Move the print order of ${item.order.number} to the live site? Nothing is sent to ${podProviderLabel(item.provider)} yet.`)}
+        {item.stranded && !byHand && button("take-over", "Take over on the live site", { action: "take_over", id: item.id }, "Taken over: check the print files, then send it", "bg-[#ee5264] text-white", `Move the print order of ${item.order.number} to the live site? Nothing is sent to ${podProviderLabel(item.provider)} yet.`)}
         {canSend && button("send", item.status === "FAILED" ? "Retry now" : onlyWarnings && item.status === "NEEDS_ATTENTION" ? "Send anyway" : "Send to print shop", { action: "submit", id: item.id, allowWarnings: onlyWarnings }, "Sent to the print shop", "bg-[#ee5264] text-white", mode === "live" ? "This creates a real, paid order at the print shop. Continue?" : undefined)}
         {canResend && button("resend", "Resend as new order", { action: "resend", id: item.id }, "Resent to the print shop as a new order", "bg-[#ee5264] text-white", `${podProviderLabel(item.provider)} did not produce order ${item.providerOrderId}. Make the print files again and send a NEW ${mode === "live" ? "real, paid " : "test "}order to ${podProviderLabel(item.provider)}? The previous order is checked first and must be cancelled there. The customer is not charged again.`)}
         {!item.stranded && ["NEEDS_ATTENTION", "READY", "FAILED"].includes(item.status) && !item.providerOrderId && button("recheck", "Check again", { action: "recheck", id: item.id }, "Checked again", "border border-[#dfd3cc] text-[#182443]")}
         {!item.stranded && item.providerOrderId && !["CANCELLED"].includes(item.status) && button("sync", "Refresh status & tracking", { action: "sync", id: item.id }, "Status and tracking refreshed from the print shop", "border border-[#dfd3cc] text-[#182443]")}
         {!item.stranded && ["NEEDS_ATTENTION", "READY", "FAILED", "SUBMITTED", "IN_PRODUCTION"].includes(item.status) && button("cancel", "Cancel print order", { action: "cancel", id: item.id }, "Print order cancelled", "border border-[#f3c6c2] text-[#c94758]", item.providerOrderId ? `Cancel this order at ${podProviderLabel(item.provider)}? It only works before production starts. The customer's payment is not refunded automatically.` : "Cancel this print order? It will never be sent to the print shop.")}
       </div>
+
+      <HandPlaced item={item} busy={busy} act={act} />
 
       <Shipments tracking={item.tracking} items={item.items} />
 
@@ -233,6 +243,7 @@ function ArtworkSlot({ slot, item, editable, busy, act, onToast }: { slot: Slot;
   const [url, setUrl] = useState("");
   const [uploading, setUploading] = useState(false);
   const [rendering, setRendering] = useState(false);
+  const [previewing, setPreviewing] = useState(false);
   const label = `attach-${item.id}-${slot.unit}-${slot.area}`;
   const attach = (value: string) => act(label, { action: "attach", itemId: item.id, unit: slot.unit, area: slot.area, url: value }, "Print file attached");
   // Print files go straight to Cloudinary unchanged (no re-encoding), retried if the connection drops.
@@ -273,6 +284,15 @@ function ArtworkSlot({ slot, item, editable, busy, act, onToast }: { slot: Slot;
       {slot.url ? <Thumb url={slot.url} label="Final print artwork" detail={[SOURCE_LABEL[slot.source || "customer"], checked].filter(Boolean).join(" · ")} /> : <div><span className="flex h-36 items-center justify-center rounded-lg border border-dashed border-[#f3c6c2] bg-white text-center font-black text-[#c94758]">No print file yet</span><span className="mt-1 block font-black">Final print artwork</span></div>}
       {slot.original && <Thumb url={slot.original} label="Customer's original upload" detail="for reference only — not sent" />}
     </div>
+    {/* The whole print file as the print shop gets it, and the files exactly as stored. */}
+    {(slot.url || slot.original) && <div className="mt-2 flex flex-wrap gap-2">
+      {calendar && slot.url && <button type="button" onClick={() => setPreviewing(true)} className="rounded-full bg-[#182443] px-3 py-1.5 font-black text-white">Preview all {slot.pages ?? 14} pages</button>}
+      {slot.url && (stored(slot.url)
+        ? <a href={downloadHref(item.id, slot.url)} className="rounded-full border border-[#dfd3cc] px-3 py-1.5 font-black">{calendar ? "Download print-ready PDF" : "Download print file"}</a>
+        : <a href={slot.url} target="_blank" rel="noreferrer" className="rounded-full border border-[#dfd3cc] px-3 py-1.5 font-black">Open print file</a>)}
+      {slot.original && stored(slot.original) && <a href={downloadHref(item.id, slot.original)} className="rounded-full border border-[#dfd3cc] px-3 py-1.5 font-black">Download customer&apos;s original</a>}
+    </div>}
+    {previewing && slot.url && <PdfPreview url={slot.url} title={`${item.name} · ${slot.pages ?? 14}-page print file`} download={stored(slot.url) ? downloadHref(item.id, slot.url) : null} onClose={() => setPreviewing(false)} />}
     {(slot.references?.length || item.card) && <div className="mt-3">
       <p className="font-black">Customer&apos;s final card design {slot.references?.length ? `(${slot.references.length} pages)` : ""}</p>
       {slot.references?.length ? <div className="mt-2 grid grid-cols-4 gap-2">{slot.references.map((page) => <Thumb key={page.url} url={page.url} label={page.label} detail={page.width ? `${page.width} × ${page.height}` : undefined} />)}</div>
@@ -302,9 +322,92 @@ function CustomerPhotos({ item }: { item: Item }) {
   const cover = photos.some((photo) => photo.index === 12);
   const shown = calendar ? [...photos].sort((a, b) => (a.index === 12 ? -1 : b.index === 12 ? 1 : a.index - b.index)) : photos;
   return <div className="mt-3 rounded-xl bg-[#fafbfc] p-3 text-[11px]">
-    <p className="font-black">Customer&apos;s uploaded photos {calendar ? `(${months} of 12 months${cover ? " + front cover" : "; no separate cover, January is used"})` : `(${photos.length})`}</p>
-    {photos.length ? <div className="mt-2 grid grid-cols-3 gap-2">{shown.map((photo) => <Thumb key={photo.index} url={photo.url} label={calendar ? (photo.index === 12 ? "Front cover" : MONTHS[photo.index] || `Month ${photo.index + 1}`) : `Photo ${photo.index + 1}`} detail="reference only — not sent" />)}</div>
+    <div className="flex flex-wrap items-center justify-between gap-2">
+      <p className="font-black">Customer&apos;s uploaded photos {calendar ? `(${months} of 12 months${cover ? " + front cover" : "; no separate cover, January is used"})` : `(${photos.length})`}</p>
+      {photos.some((photo) => stored(photo.url)) && <a href={photosZipHref(item.id)} className="rounded-full border border-[#dfd3cc] bg-white px-3 py-1.5 font-black">Download all originals (ZIP)</a>}
+    </div>
+    {photos.length ? <div className="mt-2 grid grid-cols-3 gap-2">{shown.map((photo) => <div key={photo.index} className="min-w-0">
+      <Thumb url={photo.url} label={calendar ? (photo.index === 12 ? "Front cover" : MONTHS[photo.index] || `Month ${photo.index + 1}`) : `Photo ${photo.index + 1}`} detail="reference only — not sent" />
+      {stored(photo.url) && <>
+        <a href={downloadHref(item.id, photo.url)} className="mt-1 inline-block font-black text-[#ee5264] underline">Download original</a>
+        <span className="block truncate text-[10px] text-[#737b90]" title={zipName(photo.url)}>In the ZIP: {zipName(photo.url)}</span>
+      </>}
+    </div>)}</div>
       : <p className="mt-1 font-bold text-[#c94758]">The customer did not upload any photo.</p>}
+    {photos.some((photo) => stored(photo.url)) && <p className="mt-2 text-[#737b90]">The ZIP holds every photo exactly as uploaded, named by its upload id: the name under each photo above tells which month it is for.</p>}
     {calendar && months < 12 && months > 0 && <p className="mt-2 text-[#8a5a00]">Only {months} of the 12 months have a photo; the other months will be blank in the calendar unless you fill them.</p>}
+  </div>;
+}
+
+// Files kept as they were stored in Cloudinary, without a transformation: the only ones the download route serves
+// (the same rule, lib/cloudinary-file.ts). A print file Cloudinary renders from a photo (mugs, prints) is opened.
+const stored = (url: string) => Boolean(cloudinaryFilePath(url));
+// Today's date where the admin is (a UTC date can still be yesterday or already tomorrow).
+const localToday = () => { const now = new Date(); return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`; };
+// The name a photo has inside the "all originals" ZIP: Cloudinary names each file by the last part of its upload id
+// and its format, which is the last part of its address (lib/server/cloudinary.ts cloudinaryArchiveUrl).
+const zipName = (url: string) => decodeURIComponent(url.split(/[?#]/)[0].split("/").pop() || "");
+
+// The whole print file in the browser's PDF viewer (all 14 pages of a calendar), as the print shop downloads it.
+function PdfPreview({ url, title, download, onClose }: { url: string; title: string; download: string | null; onClose: () => void }) {
+  useEffect(() => {
+    const close = (event: KeyboardEvent) => { if (event.key === "Escape") onClose(); };
+    window.addEventListener("keydown", close);
+    return () => window.removeEventListener("keydown", close);
+  }, [onClose]);
+  return <div className="fixed inset-0 z-[60] flex items-center justify-center p-3 sm:p-6" role="dialog" aria-modal="true" aria-label={title}>
+    <button type="button" className="absolute inset-0 bg-[#182443]/50" onClick={onClose} aria-label="Close preview" />
+    <div className="relative flex h-full max-h-[94vh] w-full max-w-[1100px] flex-col overflow-hidden rounded-2xl bg-white shadow-2xl">
+      <div className="flex flex-wrap items-center gap-2 border-b border-[#e4e7ee] px-4 py-3 text-xs">
+        <p className="mr-auto font-black">{title}</p>
+        <a href={url} target="_blank" rel="noreferrer" className="rounded-full border border-[#dfd3cc] px-3 py-1.5 font-black">Open in new tab</a>
+        {download && <a href={download} className="rounded-full border border-[#dfd3cc] px-3 py-1.5 font-black">Download PDF</a>}
+        <button type="button" onClick={onClose} className="rounded-full bg-[#182443] px-3 py-1.5 font-black text-white">Close</button>
+      </div>
+      <iframe src={url} title={title} className="h-[80vh] w-full flex-1 bg-[#f3f4f6]" />
+      <p className="border-t border-[#e4e7ee] px-4 py-2 text-[11px] text-[#737b90]">Scroll through every page. If the pages do not show here (some phones show only the first page), use “Open in new tab”.</p>
+    </div>
+  </div>;
+}
+
+// Orders placed by hand in the print shop's dashboard (e.g. with a corrected calendar PDF), recorded so the site
+// follows them and never sends this print order itself again. Nothing is sent or cancelled by recording one.
+function HandPlaced({ item, busy, act }: { item: Fulfillment; busy: string; act: (label: string, payload: Record<string, unknown>, success: string) => Promise<void> }) {
+  const label = podProviderLabel(item.provider);
+  const records = item.tracking.manual || [];
+  const [open, setOpen] = useState(false);
+  const [orderId, setOrderId] = useState("");
+  const [placedOn, setPlacedOn] = useState(localToday);
+  const [note, setNote] = useState("");
+  // Same rule as the server (recordManualSubmission): a print order not produced yet follows the new order.
+  const followsNew = item.stranded || (["NEEDS_ATTENTION", "READY", "FAILED", "CANCELLED"].includes(item.status) && !item.shippedAt);
+  const submit = () => {
+    const id = orderId.trim();
+    if (!id) return;
+    const question = followsNew
+      ? `Record ${label} order ${id}, placed by hand on ${placedOn}, as the order of ${item.order.number}? This print order will follow it from now on and will never be sent to ${label} by this site. Nothing is sent or cancelled.`
+      : `Record ${label} order ${id}, placed by hand on ${placedOn}, as a replacement for ${item.order.number}? This print order keeps its own order${item.providerOrderId ? ` ${item.providerOrderId}` : ""} and its history. Nothing is sent or cancelled.`;
+    if (!window.confirm(question)) return;
+    void act(`manual-${item.id}`, { action: "record_manual", id: item.id, providerOrderId: id, submittedAt: placedOn, ...(note.trim() ? { note: note.trim() } : {}) }, "Order placed by hand recorded").then(() => { setOrderId(""); setNote(""); setOpen(false); });
+  };
+  return <div className="mt-5 rounded-2xl border border-[#e4e7ee] p-4 text-xs">
+    <div className="flex flex-wrap items-center justify-between gap-2">
+      <p className="text-sm font-black">Placed by hand at {label}</p>
+      {item.status !== "SUBMITTING" && <button type="button" onClick={() => setOpen(!open)} className="rounded-full border border-[#dfd3cc] px-3 py-1.5 font-black">{open ? "Close" : "Record an order placed by hand"}</button>}
+    </div>
+    {records.length ? <ul className="mt-3 space-y-2">{[...records].reverse().map((entry) => <li key={`${entry.providerOrderId}-${entry.recordedAt}`} className="rounded-xl bg-[#f3faf5] p-3">
+      <p><span className="rounded bg-[#e8f5ed] px-1.5 py-0.5 text-[10px] font-black text-[#24714b]">{entry.kind === "order" ? "SENT BY HAND" : "REPLACEMENT BY HAND"}</span> <span className="break-all font-black">{label} order {entry.providerOrderId}</span></p>
+      <p className="mt-1 text-[#59627b]">Placed {day(entry.submittedAt)} · recorded {date(entry.recordedAt)} by {entry.recordedBy.name || entry.recordedBy.email || "an admin"}{entry.recordedBy.name && entry.recordedBy.email ? ` (${entry.recordedBy.email})` : ""}</p>
+      <p className="text-[#59627b]">{entry.providerStatus ? `${label} status when recorded: ${entry.providerStatus}` : `${label} could not be asked about it when it was recorded`}{entry.replaces ? ` · ${entry.kind === "order" ? "replaces" : "beside"} order ${entry.replaces}` : ""}</p>
+      {entry.note && <p className="mt-1 whitespace-pre-wrap">{entry.note}</p>}
+    </li>)}</ul> : <p className="mt-2 text-[#737b90]">None. If you place this order yourself in the {label} dashboard, record it here so it is never sent a second time.</p>}
+    {records.length > 0 && <p className="mt-2 font-bold text-[#24714b]">This site will not send, resend or confirm this print order again.</p>}
+    {open && <div className="mt-3 grid gap-2">
+      <label className="grid gap-1 font-black">{label} order id<input value={orderId} onChange={(event) => setOrderId(event.target.value)} placeholder={item.provider === "GELATO" ? "e.g. 1a2b3c4d-1a2b-1a2b-1a2b-1a2b3c4d5e6f" : "Order id"} className="rounded-full border border-[#e4e7ee] px-3 py-2 font-normal" /></label>
+      <label className="grid gap-1 font-black">Date it was placed<input type="date" value={placedOn} max={localToday()} onChange={(event) => setPlacedOn(event.target.value)} className="rounded-full border border-[#e4e7ee] px-3 py-2 font-normal" /></label>
+      <label className="grid gap-1 font-black">Note (optional)<textarea value={note} onChange={(event) => setNote(event.target.value)} maxLength={500} rows={2} placeholder="e.g. reprint with the corrected PDF of 21 Dec" className="rounded-2xl border border-[#e4e7ee] px-3 py-2 font-normal" /></label>
+      <p className="text-[#737b90]">{followsNew ? `This print order was not produced: it will follow the new order (status and tracking from ${label}).` : `This print order was already sent or produced: the new order is recorded as a replacement beside it.`} {label} is only asked whether the order exists.</p>
+      <button type="button" disabled={!orderId.trim() || !placedOn || Boolean(busy)} onClick={submit} className="justify-self-start rounded-full bg-[#182443] px-4 py-2 font-black text-white disabled:opacity-50">{busy === `manual-${item.id}` ? "Saving…" : "Record order"}</button>
+    </div>}
   </div>;
 }

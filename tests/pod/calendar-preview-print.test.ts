@@ -12,7 +12,7 @@ vi.mock("@/lib/server/cloudinary", () => ({ cloudinaryObjectKey: vi.fn(), upload
 
 import { CalendarPhotoFrame } from "@/components/calendar-photo-frame";
 import { boxPixels, calendarLayout, calendarPreflight, calendarPageImages, validateCalendarPdf, buildCalendarPdf } from "@/lib/pod/calendar-pdf";
-import { buildCalendarFile, checkCalendarFile, placeCalendarPhoto } from "@/lib/pod/print-files";
+import { buildCalendarFile, calendarBackgroundUrl, checkCalendarFile, placeCalendarPhoto } from "@/lib/pod/print-files";
 import { DEFAULT_PLACEMENT, movePhoto, zoomPhoto, type PhotoPlacement } from "@/lib/photo-frame";
 
 const A5 = { width: 148, height: 210 };
@@ -25,8 +25,12 @@ type Size = { width: number; height: number };
 const colourAt = (photo: Size, x: number, y: number) => [Math.round((x / photo.width) * 255), Math.round((y / photo.height) * 255)];
 const url = (photo: Size) => `https://res.cloudinary.com/demo/image/upload/v1/photo-${photo.width}x${photo.height}.jpg`;
 
+// Every address the print file asked the image service for.
+const asked: string[] = [];
+
 // Stands in for Cloudinary: applies the crop and scale of the transformation URL to that photo.
 function imageService(address: string) {
+  asked.push(address);
   const [, width, height] = address.match(/photo-(\d+)x(\d+)\.jpg$/)!.map(Number);
   const crop = address.match(/c_crop,g_north_west,x_(\d+),y_(\d+),w_(\d+),h_(\d+)\//)?.slice(1).map(Number) ?? [0, 0, width, height];
   const [outWidth, outHeight] = address.match(/c_scale,w_(\d+),h_(\d+)/)!.slice(1).map(Number);
@@ -41,50 +45,61 @@ function imageService(address: string) {
   return new Response(new Uint8Array(jpeg.encode({ data, width: outWidth, height: outHeight }, 92).data), { status: 200 });
 }
 
-beforeEach(() => { vi.spyOn(console, "info").mockImplementation(() => undefined); vi.stubGlobal("fetch", vi.fn(async (address: string) => imageService(address))); });
+beforeEach(() => { asked.length = 0; vi.spyOn(console, "info").mockImplementation(() => undefined); vi.stubGlobal("fetch", vi.fn(async (address: string) => imageService(address))); });
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
-// The preview: what the studio's markup shows at a point of the frame (0..1), or null for the panel.
+// The preview: what the studio's markup shows at a point of the frame (0..1), or null for the panel; and the
+// address of the blurred background it shows behind the photo, if any.
 function previewAt(photo: Size, frame: Size, placement: PhotoPlacement) {
   const html = renderToStaticMarkup(createElement(CalendarPhotoFrame, { src: url(photo), photo, frame, placement, alt: "" }));
   const read = (key: string) => Number(html.match(new RegExp(`<img[^>]*[;"]${key}:(-?[\\d.e-]+)%`))![1]) / 100;
   const [width, height, left, top] = ["width", "height", "left", "top"].map(read);
-  return (u: number, v: number) => { const x = (u - left) / width; const y = (v - top) / height; return x < 0 || x > 1 || y < 0 || y > 1 ? null : [x * 255, y * 255]; };
+  const background = html.match(/<img[^>]*data-testid="calendar-photo-background"[^>]*>/)?.[0].match(/ src="([^"]+)"/)?.[1].replace(/&amp;/g, "&") ?? null;
+  return { background, at: (u: number, v: number) => { const x = (u - left) / width; const y = (v - top) / height; return x < 0 || x > 1 || y < 0 || y > 1 ? null : [x * 255, y * 255]; } };
 }
 
-// The print: the colour of the PDF page at that point of the photo box, or null where no photo is drawn.
+// The print: the colour of the photo (the last image the page draws) at that point of the photo box, or null where
+// the photo is not drawn; and every image the page draws, in order, with where it is drawn.
 async function printAt(bytes: Uint8Array, pageIndex: number, box: { x: number; y: number; width: number; height: number }) {
   const pdf = await PDFDocument.load(bytes);
   const page = pdf.getPages()[pageIndex];
   const objects = page.node.Resources()!.lookup(PDFName.of("XObject"), PDFDict);
-  const images = objects.entries().map(([, ref]) => pdf.context.lookup(ref)).filter((item): item is PDFRawStream => item instanceof PDFRawStream);
-  expect(images).toHaveLength(1);
-  expect((images[0].dict.get(PDFName.of("Width")) as PDFNumber).asNumber()).toBeGreaterThan(0);
-  const { data, width, height } = jpeg.decode(images[0].contents, { useTArray: true, maxMemoryUsageInMB: 1024 });
-  // Where the PDF really draws it, read back from the file by the preflight's own interpreter.
-  const matrix = await drawnRect(bytes, pageIndex);
-  return (u: number, v: number) => {
+  // Where the PDF really draws each image, read back from the page's drawing commands.
+  const drawn = await drawnImages(bytes, pageIndex);
+  const last = drawn[drawn.length - 1];
+  const image = pdf.context.lookup(objects.get(PDFName.of(last.name))) as PDFRawStream;
+  expect(image).toBeInstanceOf(PDFRawStream);
+  expect((image.dict.get(PDFName.of("Width")) as PDFNumber).asNumber()).toBeGreaterThan(0);
+  const { data, width, height } = jpeg.decode(image.contents, { useTArray: true, maxMemoryUsageInMB: 1024 });
+  const matrix = last.rect;
+  const at = (u: number, v: number) => {
     const x = (box.x + u * box.width - matrix.x) / matrix.width;
     const y = (box.y + v * box.height - matrix.y) / matrix.height;
     if (x < 0 || x >= 1 || y < 0 || y >= 1) return null;
-    const at = (Math.floor(y * height) * width + Math.floor(x * width)) * 4;
-    return [data[at], data[at + 1]];
+    const pixel = (Math.floor(y * height) * width + Math.floor(x * width)) * 4;
+    return [data[pixel], data[pixel + 1]];
   };
+  return { at, drawn };
 }
-async function drawnRect(bytes: Uint8Array, pageIndex: number) {
+async function drawnImages(bytes: Uint8Array, pageIndex: number) {
   const pdf = await PDFDocument.load(bytes);
   const page = pdf.getPages()[pageIndex];
   const { decodePDFRawStream, PDFArray } = await import("pdf-lib");
   const contents = page.node.Contents();
   const streams = contents instanceof PDFArray ? contents.asArray().map((ref) => pdf.context.lookup(ref)) : [contents];
   const text = streams.map((stream) => new TextDecoder("latin1").decode(decodePDFRawStream(stream as PDFRawStream).decode())).join("\n");
-  // pdf-lib draws an image with: translate, rotate, scale, skew, Do.
-  const before = text.slice(0, text.indexOf(" Do"));
-  const matrices = before.slice(before.lastIndexOf("q\n")).match(/(-?[\d.]+ ){6}cm/g)!.map((line) => line.split(" ").slice(0, 6).map(Number));
-  const move = matrices.find((m) => m[4] !== 0 || m[5] !== 0)!;
-  const scale = matrices.find((m) => m[0] > 1 && m[3] > 1)!;
-  const bleed = 4;
-  return { x: move[4] / PT - bleed, y: page.getHeight() / PT - bleed - (move[5] + scale[3]) / PT, width: scale[0] / PT, height: scale[3] / PT };
+  // pdf-lib draws an image with: q, translate, rotate, scale, skew, /Name Do, Q.
+  const images: { name: string; rect: { x: number; y: number; width: number; height: number } }[] = [];
+  for (let end = text.indexOf(" Do"); end >= 0; end = text.indexOf(" Do", end + 3)) {
+    const block = text.slice(0, end).slice(text.slice(0, end).lastIndexOf("q\n"));
+    const name = block.match(/\/([^\s/]+)$/)![1];
+    const matrices = block.match(/(-?[\d.]+ ){6}cm/g)!.map((line) => line.split(" ").slice(0, 6).map(Number));
+    const move = matrices.find((m) => m[4] !== 0 || m[5] !== 0)!;
+    const scale = matrices.find((m) => m[0] > 1 && m[3] > 1)!;
+    const bleed = 4;
+    images.push({ name, rect: { x: move[4] / PT - bleed, y: page.getHeight() / PT - bleed - (move[5] + scale[3]) / PT, width: scale[0] / PT, height: scale[3] / PT } });
+  }
+  return images;
 }
 
 const PHOTOS: Record<string, Size> = { "tall phone portrait": { width: 1832, height: 4080 }, "portrait 3:4": { width: 900, height: 1200 }, "landscape 4:3": { width: 1600, height: 1200 }, "wide landscape": { width: 3280, height: 1472 }, square: { width: 1440, height: 1440 }, "high resolution": { width: 12000, height: 9000 }, panorama: { width: 6000, height: 800 } };
@@ -107,12 +122,26 @@ describe.each([["A5", A5], ["A4", A4], ["A3", A3]] as const)("%s calendar", (_fo
     const placements = [...photos.map((photo, month) => placementFor(photo, monthFrame, month)), placementFor(cover, coverFrame, 1)];
     const file = await buildCalendarFile({ itemId: "item", photos: photos.map(url), cover: url(cover), placements, sizes: Object.fromEntries([...photos, cover].map((photo) => [url(photo), photo])), year: 2027, language: "es", pageMm });
     expect(file.validation.checks.filter((check) => check.status !== "PASS")).toEqual([]);
-    expect(file.validation.checks.find((check) => check.id === "image-placement")?.detail).toBe("13 photos in their place");
 
     const pages = [{ page: 0, photo: cover, frame: coverFrame, box: layout.cover, placement: placements[12] }, ...photos.map((photo, month) => ({ page: month + 1, photo, frame: monthFrame, box: layout.month, placement: placements[month] }))];
+    // Every photo, plus a blurred background behind each one that leaves part of its frame free.
+    const backgrounds = pages.filter(({ photo, box, placement }) => placeCalendarPhoto(photo, box, placement).background).length;
+    expect(backgrounds).toBeGreaterThan(2);
+    expect(file.validation.checks.find((check) => check.id === "image-placement")?.detail).toBe(`${13 + backgrounds} photos in their place`);
     for (const { page, photo, frame, box, placement } of pages) {
-      const preview = previewAt(photo, frame, placement);
-      const print = await printAt(file.bytes, page, box);
+      const { at: preview, background } = previewAt(photo, frame, placement);
+      const { at: print, drawn } = await printAt(file.bytes, page, box);
+      // The blurred background: the studio shows the very image the print file embeds, over the whole frame,
+      // under the photo; and none where the photo fills its frame.
+      if (placeCalendarPhoto(photo, box, placement).background) {
+        expect(drawn, `page ${page + 1}`).toHaveLength(2);
+        for (const key of ["x", "y", "width", "height"] as const) expect(Math.abs(drawn[0].rect[key] - box[key]), `page ${page + 1} background ${key}`).toBeLessThan(0.05);
+        expect(background, `page ${page + 1}`).toBe(calendarBackgroundUrl(url(photo), box));
+        expect(asked).toContain(background);
+      } else {
+        expect(drawn, `page ${page + 1}`).toHaveLength(1);
+        expect(background, `page ${page + 1}`).toBeNull();
+      }
       let compared = 0;
       const shift = [0, 0];
       for (let column = 0; column < 23; column += 1) for (let row = 0; row < 17; row += 1) {
@@ -133,6 +162,19 @@ describe.each([["A5", A5], ["A4", A4], ["A3", A3]] as const)("%s calendar", (_fo
       for (const axis of [0, 1]) expect(Math.abs(shift[axis] / compared), `page ${page + 1} shifted on axis ${axis}`).toBeLessThan(0.75);
     }
   }, 120_000);
+});
+
+describe("a plain background", () => {
+  it("prints only the photo on the panel colour, as the studio shows it", async () => {
+    const layout = calendarLayout(A4);
+    const photo = PHOTOS["tall phone portrait"];
+    const plain: PhotoPlacement = { ...DEFAULT_PLACEMENT, background: "plain" };
+    const file = await buildCalendarFile({ itemId: "item", photos: Array(12).fill(url(photo)), cover: url(photo), placements: Array(13).fill(plain), sizes: { [url(photo)]: photo }, year: 2027, language: "es", pageMm: A4 });
+    expect(file.validation.checks.filter((check) => check.status !== "PASS")).toEqual([]);
+    expect(asked.some((address) => address.includes("e_blur"))).toBe(false);
+    for (let page = 0; page <= 12; page += 1) expect(await drawnImages(file.bytes, page)).toHaveLength(1);
+    expect(previewAt(photo, boxPixels(layout.month), plain).background).toBeNull();
+  }, 60_000);
 });
 
 describe("the photo in its print box", () => {
@@ -189,6 +231,10 @@ describe("the check before a calendar is sent", () => {
     await expect(validateCalendarPdf(bytes, A5, undefined, { ...content, images: twelve })).rejects.toThrow(/page 3 has 0 photos instead of 1/);
     const moved = calendarPageImages({ page: A5, monthPhotos: [{ ...photo, at: { ...at, x: 25 } }, ...Array(11).fill(null)], coverPhoto: null });
     await expect(validateCalendarPdf(bytes, A5, undefined, { ...content, images: moved })).rejects.toThrow(/page 2 photo is 50\.0 × 50\.0 mm at 20\.0, 20\.0 instead of/);
+    // A blurred background expected under the photo but missing from the file.
+    const withBackground = calendarPageImages({ page: A5, monthPhotos: [{ ...photo, background: noise(3, "") }, ...Array(11).fill(null)], coverPhoto: null });
+    expect(withBackground[1]).toHaveLength(2);
+    await expect(validateCalendarPdf(bytes, A5, undefined, { ...content, images: withBackground })).rejects.toThrow(/page 2 has 1 photos instead of 2/);
     const wide = { ...photo, at: { ...at, width: 45 } };
     const stretched = await buildCalendarPdf({ page: A5, year: 2027, language: "es", monthPhotos: [wide, ...Array(11).fill(null)], coverPhoto: null });
     await expect(validateCalendarPdf(stretched, A5, undefined, { ...content, images: calendarPageImages({ page: A5, monthPhotos: [wide, ...Array(11).fill(null)], coverPhoto: null }) })).rejects.toThrow(/stretched/);

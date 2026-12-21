@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from "crypto";
+import { cloudinaryFilePath } from "@/lib/cloudinary-file";
 
 export type CloudinaryUploadInput = {
   body: Buffer;
@@ -56,6 +57,45 @@ export function signCloudinaryParams(params: Record<string, string | number>) {
     .map(([key, value]) => `${key}=${value}`)
     .join("&");
   return createHash("sha1").update(`${serialized}${apiSecret}`).digest("hex");
+}
+
+// A stored file of this shop's Cloudinary account, read from its delivery address (no transformation: the file as
+// it was uploaded). Null for anything else.
+export function cloudinaryStoredFile(url: string): { resourceType: "image" | "raw"; publicId: string; format: string | null } | null {
+  let cloudName: string;
+  try { cloudName = config().cloudName; } catch { return null; }
+  // A path segment with a transformation (c_…, w_…, fl_…) is not the stored file itself (lib/cloudinary-file.ts).
+  const file = cloudinaryFilePath(url);
+  if (!file || file.cloud !== cloudName) return null;
+  const { path } = file;
+  if (file.resourceType === "raw") return { resourceType: "raw", publicId: path, format: null };
+  const dot = path.lastIndexOf(".");
+  return dot > 0 ? { resourceType: "image", publicId: path.slice(0, dot), format: path.slice(dot + 1).toLowerCase() } : { resourceType: "image", publicId: path, format: null };
+}
+
+// A short-lived signed link that downloads a stored file exactly as it was uploaded (Cloudinary's download API,
+// "private download URL"), as an attachment. The API secret only signs the link and never leaves the server.
+export function cloudinaryDownloadUrl(file: NonNullable<ReturnType<typeof cloudinaryStoredFile>>, { now = Date.now(), ttlSeconds = 300 } = {}) {
+  const { cloudName, apiKey } = config();
+  const timestamp = Math.floor(now / 1000);
+  const signed: Record<string, string | number> = { attachment: "true", expires_at: timestamp + ttlSeconds, public_id: file.publicId, timestamp, type: "upload", ...(file.format ? { format: file.format } : {}) };
+  const query = new URLSearchParams({ ...Object.fromEntries(Object.entries(signed).map(([key, value]) => [key, String(value)])), api_key: apiKey, signature: signCloudinaryParams(signed) });
+  return `https://api.cloudinary.com/v1_1/${cloudName}/${file.resourceType}/download?${query}`;
+}
+
+// A short-lived signed link to one ZIP of stored images, exactly as uploaded (Cloudinary generate_archive in
+// "download" mode: made on request and sent to the browser, nothing is stored in the account). Inside, each file
+// is named after its upload id.
+export function cloudinaryArchiveUrl(publicIds: string[], name: string, { now = Date.now(), ttlSeconds = 300 } = {}) {
+  const { cloudName, apiKey } = config();
+  const timestamp = Math.floor(now / 1000);
+  const signed: Record<string, string | number> = { expires_at: timestamp + ttlSeconds, flatten_folders: "true", mode: "download", public_ids: publicIds.join(","), target_format: "zip", target_public_id: name.replace(/[^A-Za-z0-9_-]/g, "-").slice(0, 80), timestamp, type: "upload" };
+  const query = new URLSearchParams();
+  for (const [key, value] of Object.entries(signed)) if (key !== "public_ids") query.append(key, String(value));
+  for (const publicId of publicIds) query.append("public_ids[]", publicId);
+  query.append("api_key", apiKey);
+  query.append("signature", signCloudinaryParams(signed));
+  return `https://api.cloudinary.com/v1_1/${cloudName}/image/generate_archive?${query}`;
 }
 
 export function cloudinaryFolder(kind: string, date = new Date()) {

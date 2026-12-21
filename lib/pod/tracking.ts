@@ -50,6 +50,28 @@ export type TrackingInfo = {
   // Status changes of the print order as our syncs saw them (time of the reading, the shop's status), so
   // shops that report no carrier events still have a history. Kept by us, never sent by a shop.
   history?: TrackingEvent[];
+  // Print shop orders an admin placed by hand in the shop's dashboard and recorded here (lib/pod/fulfillment.ts
+  // recordManualSubmission). Kept by us, never sent by a shop, and never dropped by a later reading. A print
+  // order with one is never sent, resent or confirmed again by this site.
+  manual?: ManualSubmission[];
+};
+
+// One order an admin placed by hand at the print shop.
+// - kind "order": this print order's own order (it was never produced): the print order follows it from then on;
+// - kind "replacement": an extra order (e.g. a reprint) made for a print order that was already produced or is
+//   being produced; the print order keeps following its own order and its history is left as it was.
+export type ManualSubmission = {
+  providerOrderId: string;
+  kind: "order" | "replacement";
+  // When it was placed at the shop (as the admin gave it), and when it was recorded here.
+  submittedAt: string;
+  recordedAt: string;
+  recordedBy: { id: string | null; email: string | null; name: string | null };
+  // The shop order this print order had when it was recorded (the one replaced), if any.
+  replaces: string | null;
+  // The shop's status of the new order when it was recorded; null when it could not be checked.
+  providerStatus: string | null;
+  note: string | null;
 };
 
 export const EMPTY_TRACKING: TrackingInfo = { shipments: [], estimatedDelivery: null, expectedDispatch: null, history: [] };
@@ -107,16 +129,46 @@ function readShipment(value: unknown): Shipment | null {
   };
 }
 
+function readManual(value: unknown): ManualSubmission | null {
+  const item = obj(value);
+  const providerOrderId = str(item?.providerOrderId);
+  const submittedAt = isoDate(item?.submittedAt);
+  const recordedAt = isoDate(item?.recordedAt);
+  if (!item || !providerOrderId || !submittedAt || !recordedAt) return null;
+  const by = obj(item.recordedBy);
+  return {
+    providerOrderId: providerOrderId.slice(0, 120),
+    kind: item.kind === "replacement" ? "replacement" : "order",
+    submittedAt,
+    recordedAt,
+    recordedBy: { id: str(by?.id), email: str(by?.email)?.slice(0, 200) ?? null, name: str(by?.name)?.slice(0, 120) ?? null },
+    replaces: str(item.replaces)?.slice(0, 120) ?? null,
+    providerStatus: str(item.providerStatus)?.slice(0, 120) ?? null,
+    note: str(item.note)?.slice(0, 500) ?? null,
+  };
+}
+
+const readManualList = (value: unknown) => (Array.isArray(value) ? value : []).map(readManual).filter((entry): entry is ManualSubmission => Boolean(entry));
+
 // Reads what is stored in PodFulfillment.tracking (anything malformed is dropped, never thrown).
 export function readTracking(value: unknown): TrackingInfo {
   const item = obj(value);
   if (!item) return { ...EMPTY_TRACKING, shipments: [], history: [] };
+  const manual = readManualList(item.manual);
   return {
     shipments: (Array.isArray(item.shipments) ? item.shipments : []).map(readShipment).filter((shipment): shipment is Shipment => Boolean(shipment)),
     estimatedDelivery: range(item.estimatedDelivery),
     expectedDispatch: isoDate(item.expectedDispatch),
     history: (Array.isArray(item.history) ? item.history : []).map(readEvent).filter((event): event is TrackingEvent => Boolean(event)),
+    ...(manual.length ? { manual } : {}),
   };
+}
+
+// Orders placed by hand, each once (same shop order id and time recorded), oldest first.
+export function mergeManual(previous: ManualSubmission[] = [], next: ManualSubmission[] = []) {
+  const seen = new Map<string, ManualSubmission>();
+  for (const entry of [...previous, ...next]) seen.set(`${entry.providerOrderId}|${entry.recordedAt}`, entry);
+  return Array.from(seen.values()).sort((a, b) => a.recordedAt.localeCompare(b.recordedAt)).slice(-20);
 }
 
 const eventKey = (event: TrackingEvent) => `${event.at ?? ""}|${event.description.toLowerCase().replace(/\s+/g, " ")}`;
@@ -165,11 +217,14 @@ export function mergeTracking(previous: TrackingInfo, next: TrackingInfo): Track
     if (index >= 0) shipments[index] = mergeShipment(shipments[index], incoming);
     else shipments.push({ ...incoming, events: mergeEvents([], incoming.events) });
   }
+  // A shop's reading never carries hand-placed orders: the ones recorded are always kept.
+  const manual = mergeManual(previous.manual, next.manual);
   return {
     shipments: shipments.slice(-20),
     estimatedDelivery: next.estimatedDelivery ?? previous.estimatedDelivery,
     expectedDispatch: next.expectedDispatch ?? previous.expectedDispatch,
     history: mergeEvents(previous.history || [], next.history || []).slice(-50),
+    ...(manual.length ? { manual } : {}),
   };
 }
 
