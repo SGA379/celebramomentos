@@ -746,6 +746,27 @@ export async function printProblems(): Promise<PrintProblem[]> {
     .map((row) => ({ order: row.order.number, provider: row.provider, message: (row.mode === mode ? row.lastError || "Held for attention" : "Paid, but not sent: a test environment holds this print order").slice(0, 200) }));
 }
 
+// Another environment writing to the live database. The live site never creates, sends or refreshes a test (draft)
+// print order, and never records a succeeded payment that is not live (lib/server/paypal.ts, stripeEnvironmentAccepted).
+// So any of these in the last `days` days means something else (an old deployment, a preview, a local server) uses
+// the production database, and can hold paid orders as test drafts (as it did on 14 December 2026). Read only; live
+// site only.
+export type OtherEnvironmentActivity = { testPrintOrders: number; testPayments: number; lastSeenAt: string; days: number };
+export async function otherEnvironmentActivity(days = 14): Promise<OtherEnvironmentActivity | null> {
+  if (podMode() !== "live") return null;
+  const since = new Date(Date.now() - days * 86_400_000);
+  const [drafts, payments] = await Promise.all([
+    prisma.podFulfillment.findMany({ where: { mode: "draft", OR: [{ createdAt: { gte: since } }, { submittedAt: { gte: since } }, { lastSyncedAt: { gte: since } }] }, select: { createdAt: true, submittedAt: true, lastSyncedAt: true }, take: 500 }),
+    prisma.payment.findMany({ where: { status: "SUCCEEDED", updatedAt: { gte: since } }, select: { updatedAt: true, raw: true }, take: 500 }),
+  ]);
+  const notLive = payments.filter((payment) => recordedPaymentEnvironment(payment.raw) !== "live");
+  const seen = [...drafts.flatMap((row) => [row.createdAt, row.submittedAt, row.lastSyncedAt]), ...notLive.map((payment) => payment.updatedAt)]
+    .filter((at): at is Date => at instanceof Date && at >= since)
+    .map((at) => at.getTime());
+  if (!seen.length) return null;
+  return { testPrintOrders: drafts.length, testPayments: notLive.length, lastSeenAt: new Date(Math.max(...seen)).toISOString(), days };
+}
+
 // An admin of the live site takes over a stranded print order. Nothing is sent here: the print order becomes
 // a live one that stays FAILED, without an automatic retry, until the admin sends it (“Retry now”, which looks
 // the reference up at the shop first) or resends it. Only for a payment recorded as live, and only when the
@@ -903,6 +924,12 @@ export async function cancelFulfillment(fulfillmentId: string): Promise<SubmitRe
   // A test environment never cancels a live print order (the shops' test drafts and live orders share one
   // account), and a live site leaves test print orders to the test environment.
   if (fulfillment.mode !== podMode()) return { ok: false, status: fulfillment.status, message: `This is a ${fulfillment.mode === "live" ? "live" : "test (draft)"} print order; it can only be cancelled from a ${fulfillment.mode === "live" ? "live" : "test"} environment` };
+  // Same rule as sending: an environment that is not set up for its mode never cancels anything. A Vercel Preview
+  // deployment gets the production variables (POD_ORDER_MODE=live and the live keys); without this it could cancel
+  // a real Prodigi or Printeers order, whose APIs have no separate guard (lib/pod/provider-guard.ts covers Gelato
+  // and Printful).
+  const environmentProblem = podEnvironmentProblem();
+  if (environmentProblem) return { ok: false, status: fulfillment.status, message: `This environment cannot cancel print orders: ${environmentProblem}` };
   if (fulfillment.status === "SUBMITTING") return { ok: false, status: fulfillment.status, message: "It is being sent right now; try again in a minute" };
   if (fulfillment.status === "SHIPPED" || fulfillment.status === "DELIVERED") return { ok: false, status: fulfillment.status, message: "It has already shipped and can no longer be cancelled" };
   if (!fulfillment.providerOrderId) {

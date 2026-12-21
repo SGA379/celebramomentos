@@ -100,7 +100,8 @@ if (profile === "local") {
   if (has("ORDER_EMAIL_TEST_RECIPIENT")) warn("ORDER_EMAIL_TEST_RECIPIENT is set; it is only used for test payments");
   if (!/^https:\/\//.test(appUrl) || /localhost|127\.0\.0\.1/.test(appUrl)) error("NEXT_PUBLIC_APP_URL / APP_URL must be the public https address");
   for (const name of ["PRODIGI_BASE_URL", "GELATO_BASE_URL", "PRINTFUL_BASE_URL", "PRINTEERS_BASE_URL", "PRINTEERS_V2_BASE_URL"]) {
-    if (has(name) && /sandbox|test-printeers|api\.test\.|localhost|127\.0\.0\.1/i.test(get(name))) error(`${name} points to a test/sandbox endpoint in production`);
+    // Same rule as the running site (lib/pod/http.ts isTestEndpoint): production only uses https production APIs.
+    if (has(name) && (/sandbox|test-printeers|api\.test\.|localhost|127\.0\.0\.1/i.test(get(name)) || !/^https:\/\//i.test(get(name)))) error(`${name} points to a test/sandbox or non-https endpoint in production`);
   }
   if ((get("POD_WEBHOOK_SECRET") || "").length && get("POD_WEBHOOK_SECRET").length < 24) error("POD_WEBHOOK_SECRET must be at least 24 characters");
   require_(["PAYPAL_WEBHOOK_ID"], warn);

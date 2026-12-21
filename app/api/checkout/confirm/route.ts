@@ -7,7 +7,7 @@ import { prisma } from "@/lib/server/prisma";
 import { stripe } from "@/lib/server/stripe";
 import { handlePaidOrderInBackground } from "@/lib/pod/fulfillment";
 import { sendOrderConfirmationInBackground } from "@/lib/server/order-email";
-import { stripeEnvironment } from "@/lib/server/payment-environment";
+import { stripeEnvironment, stripeEnvironmentAccepted } from "@/lib/server/payment-environment";
 
 export const runtime = "nodejs";
 // Leaves time for the print shop submission that continues after the response.
@@ -26,6 +26,11 @@ export async function POST(request: NextRequest) {
     if (!orderId) return jsonError("Order not found for this session", 404);
     const order = await prisma.order.findFirst({ where: { id: orderId }, include: { items: true, payments: true, discountUsages: true } });
     if (!order || !canAccessOrder(order, buyer)) return jsonError("Order not found", 404);
+    // The production site only takes live payments: a Stripe test-mode session never changes a production order.
+    if (!stripeEnvironmentAccepted(session.livemode)) {
+      console.error("Stripe test-mode checkout session refused on the production site", { orderId: order.id });
+      return jsonError("This payment was made in Stripe test mode and is not accepted by the live shop", 409);
+    }
     const payment = order.payments.find((item) => item.stripeCheckoutId === session.id) || order.payments[0];
     const paid = session.payment_status === "paid" && session.amount_total === order.totalCents && session.currency === order.currency;
     if (paid && order.status === "PENDING") {

@@ -1,7 +1,7 @@
 // Gelato Order API v4 — https://dashboard.gelato.com/docs/
 // Auth: X-API-KEY. Base: https://order.gelatoapis.com. Draft mode creates
 // `orderType: "draft"` orders, which Gelato neither produces nor charges.
-import { gelatoConfig } from "../config";
+import { gelatoConfig, liveEndpointProblem } from "../config";
 import { PodApiError, podRequest, type FetchLike } from "../http";
 import { assertProviderRequestAllowed, DRY_RUN_PREFIX, isDryRunOrder, providerWritesAllowed } from "../provider-guard";
 import { httpsLink, isoDate, primaryShipment, type Shipment, type ShipmentStatus, type TrackingInfo } from "../tracking";
@@ -237,7 +237,8 @@ export function gelatoAdapter(fetchImpl?: FetchLike): PodAdapter {
   const gone = (providerOrderId: string): ProviderOrderState => ({ providerOrderId, providerStatus: GELATO_GONE_STATUS, status: "CANCELLED", problem: null });
   return {
     provider: "GELATO",
-    configurationProblem: () => (gelatoConfig().apiKey ? null : "GELATO_API_KEY is not set"),
+    // On the production site the address must also be Gelato's production API (no test or local address).
+    configurationProblem: () => { const { apiKey, baseUrl } = gelatoConfig(); return apiKey ? liveEndpointProblem("GELATO_BASE_URL", baseUrl) : "GELATO_API_KEY is not set"; },
     async submit(input) {
       // Not the production site: a dry run. Gelato validates and prices the order (quote), nothing is created.
       if (!providerWritesAllowed()) {
