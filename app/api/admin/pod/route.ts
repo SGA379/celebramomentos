@@ -6,7 +6,7 @@ import { handleApiError, jsonError } from "@/lib/server/http";
 import { prisma } from "@/lib/server/prisma";
 import { itemCustomization } from "@/lib/server/orders";
 import { podAutoSubmit, podMode, webhookSecret } from "@/lib/pod/config";
-import { attachDesignPages, attachPrintFile, cancelFulfillment, confirmDraft, orderPaymentState, prepareFulfillments, unpreparedOrdersWhere, readArtwork, readIssues, refreshReadiness, resendFulfillment, resetPrintFile, strandedInTest, submitFulfillment, syncFulfillment, syncStaleFulfillments, takeOverFulfillment } from "@/lib/pod/fulfillment";
+import { attachDesignPages, attachPrintFile, cancelFulfillment, confirmDraft, orderPaymentState, prepareFulfillments, unpreparedOrdersWhere, readArtwork, readIssues, refreshReadiness, recordManualSubmission, resendFulfillment, resetPrintFile, strandedInTest, submitFulfillment, syncFulfillment, syncStaleFulfillments, takeOverFulfillment } from "@/lib/pod/fulfillment";
 import { podAdapter } from "@/lib/pod/providers";
 import { checkGelatoApi } from "@/lib/pod/providers/gelato";
 import { checkPrintfulApi } from "@/lib/pod/providers/printful";
@@ -28,6 +28,8 @@ const actionSchema = z.discriminatedUnion("action", [
   z.object({ action: z.literal("cancel"), id: z.string().cuid() }),
   z.object({ action: z.literal("resend"), id: z.string().cuid() }),
   z.object({ action: z.literal("take_over"), id: z.string().cuid() }),
+  // An order the admin placed by hand in the print shop's dashboard (lib/pod/fulfillment.ts recordManualSubmission).
+  z.object({ action: z.literal("record_manual"), id: z.string().cuid(), providerOrderId: z.string().trim().min(3).max(120), submittedAt: z.string().trim().regex(/^\d{4}-\d{2}-\d{2}(T[\d:.]+(Z|[+-]\d{2}:\d{2})?)?$/, "Give the date as YYYY-MM-DD"), note: z.string().trim().max(500).optional() }),
   z.object({ action: z.literal("prepare"), orderId: z.string().cuid() }),
   z.object({ action: z.literal("register_webhook"), provider: z.literal("PRINTFUL") }),
   z.object({ action: z.literal("attach"), itemId: z.string().cuid(), unit: z.number().int().min(0).max(50), area: z.string().trim().min(1).max(40), url: z.string().trim().url().max(2000).refine((value) => value.startsWith("https://"), "The print file must be an https:// URL") }),
@@ -117,6 +119,8 @@ export async function POST(request: NextRequest) {
       case "cancel": result = await cancelFulfillment(input.id); break;
       case "resend": result = await resendFulfillment(input.id); break;
       case "take_over": result = await takeOverFulfillment(input.id); break;
+      // A date without a time is taken as noon UTC of that day, so it reads as the same day everywhere.
+      case "record_manual": result = await recordManualSubmission(input.id, { providerOrderId: input.providerOrderId, submittedAt: new Date(input.submittedAt.length === 10 ? `${input.submittedAt}T12:00:00Z` : input.submittedAt), dateOnly: input.submittedAt.length === 10, note: input.note || null }, { id: admin!.id.startsWith("local") ? null : admin!.id, email: admin!.email ?? null, name: admin!.name ?? null }); break;
       case "prepare": result = await prepareFulfillments(input.orderId); break;
       case "register_webhook": result = await registerWebhook(input.provider); break;
       case "attach": result = await attachPrintFile(input.itemId, { unit: input.unit, area: input.area, url: input.url }); break;
@@ -124,7 +128,7 @@ export async function POST(request: NextRequest) {
       case "design": result = await attachDesignPages(input.itemId, input.pages); break;
     }
     const entityId = "id" in input ? input.id : "orderId" in input ? input.orderId : "itemId" in input ? input.itemId : input.provider;
-    await prisma.auditLog.create({ data: { adminUserId: admin!.id.startsWith("local") ? null : admin!.id, action: `POD_${input.action.toUpperCase()}`, entity: "PodFulfillment", entityId, metadata: { action: input.action } } });
+    await prisma.auditLog.create({ data: { adminUserId: admin!.id.startsWith("local") ? null : admin!.id, action: `POD_${input.action.toUpperCase()}`, entity: "PodFulfillment", entityId, metadata: input.action === "record_manual" ? { action: input.action, providerOrderId: input.providerOrderId, submittedAt: input.submittedAt, note: input.note || null, adminEmail: admin!.email ?? null, result: result as Prisma.InputJsonValue } : { action: input.action } } });
     const failed = result && typeof result === "object" && "ok" in result && (result as { ok: boolean }).ok === false;
     return NextResponse.json({ result }, { status: failed ? 409 : 200 });
   } catch (reason) {

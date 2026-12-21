@@ -6,7 +6,8 @@
 // The month pages repeat what the customer saw in the studio (components/product-studio.tsx,
 // CalendarStudio): the month's photo on top, the month name and year under it, then a Monday-first grid.
 // A photo keeps the position and zoom chosen in the studio; by default it is shown whole, and the part of its
-// frame it does not cover has the same soft panel colour as in the studio.
+// frame it does not cover shows the same blurred copy of the photo as in the studio (or, when the customer chose
+// a plain background, the same soft panel colour).
 // Nothing important sits near the edges (white margins, a deeper one at the top for the wire binding), so
 // the page prints correctly whether the shop trims or scales for bleed. A month without a photo gets a soft
 // panel with its name instead of an empty hole.
@@ -45,7 +46,8 @@ export const CALENDAR_MAX_BYTES = 10_485_760;
 // Bumped whenever the generated file changes in a way the print shop must receive: calendar PDFs made by
 // an older version are made again instead of being reused (see the signature in lib/pod/fulfillment.ts).
 // 5: photos placed as in the studio (whole by default) instead of being cut to the middle.
-export const CALENDAR_PDF_VERSION = 5;
+// 6: the part of a frame a photo does not cover shows a blurred copy of the photo (as in the studio) by default.
+export const CALENDAR_PDF_VERSION = 6;
 // Gelato's safe area: content at least 4 mm inside the trim, 12 mm on the binding side (the wire at the top).
 export const CALENDAR_SAFE_MM = 4;
 export const CALENDAR_BINDING_SAFE_MM = 12;
@@ -122,7 +124,9 @@ type Fonts = { serif: PDFFont; sans: PDFFont; sansBold: PDFFont };
 
 // A JPEG of the visible part of a photo and where it goes: `at` is in mm from the page's trim corner, inside the
 // photo box of its page (lib/pod/print-files.ts placeCalendarPhoto). Plain bytes fill the whole box.
-export type CalendarPhoto = Uint8Array | { bytes: Uint8Array; at: Box };
+// `background`: a JPEG drawn over the whole box first (the blurred background, lib/photo-frame.ts
+// blurredBackgroundUrl); without it the part of the box the photo leaves free gets the panel colour.
+export type CalendarPhoto = Uint8Array | { bytes: Uint8Array; at: Box; background?: Uint8Array | null };
 
 export type CalendarInput = {
   page: { width: number; height: number }; // trim/content size in mm
@@ -133,10 +137,11 @@ export type CalendarInput = {
   coverPhoto: CalendarPhoto | null;
 };
 
-// Where each page shows a photo, in page order (mm from the trim corner): what the preflight must find.
+// Where each page shows a photo, in page order and drawing order (mm from the trim corner): what the preflight
+// must find. A blurred background comes first and covers the whole box.
 export function calendarPageImages(input: Pick<CalendarInput, "page" | "monthPhotos" | "coverPhoto">): Box[][] {
   const layout = calendarLayout(input.page);
-  const on = (photo: CalendarPhoto | null, box: Box) => (!photo ? [] : [photo instanceof Uint8Array ? box : photo.at]);
+  const on = (photo: CalendarPhoto | null, box: Box) => (!photo ? [] : photo instanceof Uint8Array ? [box] : photo.background ? [box, photo.at] : [photo.at]);
   return [on(input.coverPhoto, layout.cover), ...input.monthPhotos.map((photo) => on(photo, layout.month)), []];
 }
 
@@ -204,10 +209,14 @@ export async function buildCalendarPdf(input: CalendarInput): Promise<Uint8Array
   const photo = async (page: PDFPage, box: Box, source: CalendarPhoto | null, label: string) => {
     const draw = at(page);
     if (source) {
-      const { bytes, at: place } = source instanceof Uint8Array ? { bytes: source, at: box } : source;
+      const { bytes, at: place, background } = source instanceof Uint8Array ? { bytes: source, at: box, background: null } : source;
       if (!within(place, box)) throw new Error("A calendar photo is placed outside its frame");
       const image = await imageFor(bytes);
-      if (!sameBox(place, box)) draw.rect(box);
+      if (background) {
+        // The blurred background over the whole box, then the photo on it.
+        const behind = await imageFor(background);
+        page.drawImage(behind, { x: (CALENDAR_BLEED_MM + box.x) * PT, y: (outputPage.height - CALENDAR_BLEED_MM - box.y - box.height) * PT, width: box.width * PT, height: box.height * PT });
+      } else if (!sameBox(place, box)) draw.rect(box);
       page.drawImage(image, { x: (CALENDAR_BLEED_MM + place.x) * PT, y: (outputPage.height - CALENDAR_BLEED_MM - place.y - place.height) * PT, width: place.width * PT, height: place.height * PT });
       return;
     }

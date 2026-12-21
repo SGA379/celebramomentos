@@ -50,7 +50,7 @@ const MONTH_FRAME = { width: 2183, height: 1323 };
 const COVER_FRAME = { width: 2183, height: 2315 };
 const photos = [...Array.from({ length: 12 }, (_, month) => `${CLOUD}month-${month}.jpg`), `${CLOUD}cover.jpg`];
 // A different placement for every photo, so a mix-up between months would show.
-const frames: PhotoFrame[] = photos.map((_, index) => ({ fit: index % 3 === 1 ? "cover" : "contain", zoom: 1 + index / 10, x: index / 12, y: 1 - index / 12, photo: PHOTO, frame: index === 12 ? COVER_FRAME : MONTH_FRAME }));
+const frames: PhotoFrame[] = photos.map((_, index) => ({ fit: index % 3 === 1 ? "cover" : "contain", zoom: 1 + index / 10, x: index / 12, y: 1 - index / 12, background: index % 4 === 2 ? "plain" : "blur", photo: PHOTO, frame: index === 12 ? COVER_FRAME : MONTH_FRAME }));
 const line = (overrides: Partial<CatalogSelection> = {}): CartItem => ({
   id: "cart-item-calendar", quantity: 1, productId: null, card: defaultCardCustomization(),
   product: { kind: "CATALOG", productKind: "CALENDAR", productId: "cm0000000000000000000cal1", variantId: "cm0000000000000000000var1", options: {}, photos, name: "Calendario", detail: "", image: null, priceCents: 1, photoFrames: frames, ...overrides },
@@ -84,7 +84,7 @@ describe("placement in the cart", () => {
   });
 
   it("refuses values no studio can produce", () => {
-    for (const bad of [{ zoom: 0.2 }, { zoom: Number.POSITIVE_INFINITY }, { x: 1.5 }, { y: -1 }, { fit: "stretch" }, { photo: { width: -5, height: 5 } }]) {
+    for (const bad of [{ zoom: 0.2 }, { zoom: Number.POSITIVE_INFINITY }, { x: 1.5 }, { y: -1 }, { fit: "stretch" }, { background: "sepia" }, { photo: { width: -5, height: 5 } }]) {
       expect(cartLineSchema.safeParse(line({ photoFrames: [{ ...frames[0], ...bad } as PhotoFrame] })).success, JSON.stringify(bad)).toBe(false);
     }
     expect(cartLineSchema.safeParse(line({ photoFrames: Array(14).fill(frames[0]) })).success).toBe(false);
@@ -125,6 +125,16 @@ describe("placement in the print order", () => {
     expect(state.rendered).toHaveLength(1);
     await plan({ photoFrames: frames.map((frame, index) => (index === 5 ? { ...frame, y: 0.01 } : frame)) }, first.artwork as never[]);
     expect(state.rendered).toHaveLength(2);
+    // Changing only the background around a photo is a different calendar too.
+    await plan({ photoFrames: frames.map((frame, index) => (index === 3 ? { ...frame, background: "plain" as const } : frame)) }, first.artwork as never[]);
+    expect(state.rendered).toHaveLength(3);
+    expect(state.rendered[2].placements[3]).toMatchObject({ background: "plain" });
+  });
+
+  it("gives placements saved before the background could be chosen the blurred background", async () => {
+    const older = frames.map(({ background: _background, ...frame }) => frame);
+    await plan({ photoFrames: older });
+    expect(state.rendered[0].placements.map((placement: { background: string }) => placement.background)).toEqual(Array(13).fill("blur"));
   });
 
   it("shows photos whole for an order placed before they could be positioned", async () => {

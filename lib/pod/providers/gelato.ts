@@ -211,6 +211,9 @@ export function buildGelatoQuote(input: SubmissionInput) {
 
 type GelatoQuote = { quotes?: { products?: { itemReferenceId?: string; price?: number; currency?: string }[]; shipmentMethods?: { name?: string; price?: number }[] }[] };
 
+// The status of an order Gelato no longer has (it answers 404): deleted, or never existed.
+export const GELATO_GONE_STATUS = "deleted at Gelato";
+
 export function gelatoAdapter(fetchImpl?: FetchLike): PodAdapter {
   const request = <T>(path: string, init: RequestInit = {}) => {
     // Outside production nothing that could change the Gelato account is ever sent (lib/pod/provider-guard.ts).
@@ -231,7 +234,7 @@ export function gelatoAdapter(fetchImpl?: FetchLike): PodAdapter {
     const { body } = await request<{ orders?: GelatoOrder[] }>("/v4/orders:search", { method: "POST", body: JSON.stringify({ orderReferenceIds: references, limit: 100 }) });
     return (body?.orders || []).filter((order) => Boolean(order.orderReferenceId) && references.includes(order.orderReferenceId!));
   };
-  const gone = (providerOrderId: string): ProviderOrderState => ({ providerOrderId, providerStatus: "deleted at Gelato", status: "CANCELLED", problem: null });
+  const gone = (providerOrderId: string): ProviderOrderState => ({ providerOrderId, providerStatus: GELATO_GONE_STATUS, status: "CANCELLED", problem: null });
   return {
     provider: "GELATO",
     configurationProblem: () => (gelatoConfig().apiKey ? null : "GELATO_API_KEY is not set"),
