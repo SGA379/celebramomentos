@@ -45,7 +45,7 @@ export default function TemplatesPage() {
   const copy = es
     ? {
         eyebrow: "TARJETAS PERSONALIZADAS",
-        title: "Tarjetas Personalizadas de Cumpleaños y Aniversario",
+        title: "Tarjetas de aniversario y cumpleaños personalizadas",
         body: "Tarjetas de cumpleaños y aniversario personalizadas en tres estilos: Tradicional, Collage y Magazine. Elige el que más te guste.",
         detail: "¿Buscas una tarjeta de cumpleaños para amiga o una tarjeta de aniversario personalizada? Elige un estilo, añade tus fotos y escribe tu mensaje.",
         customize: "Empezar a personalizar",
