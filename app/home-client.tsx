@@ -418,9 +418,7 @@ export default function Home({ homepageImages, bundles = [] }: { homepageImages:
               <h1 className="serif mt-6 text-[46px] font-bold leading-[1] tracking-[-.05em] text-[#182443] sm:text-[58px] lg:text-[60px]">
                 {es ? (
                   <>
-                    Hazlo personal.
-                    <br />
-                    <span className="text-[#ee5264]">Hazlo tuyo.</span>
+                    Regalos personalizados con fotos para cada ocasión
                   </>
                 ) : (
                   <>

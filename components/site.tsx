@@ -461,10 +461,10 @@ export function SiteFooter() {
     <footer id="footer" className="border-t border-[#ebdfd6] bg-white py-12">
       <div className="container grid gap-10 md:grid-cols-[1.45fr_1fr_1fr] md:gap-16">
         <div>
-          <div className="flex items-center gap-3">
+          <Link href="/" className="flex items-center gap-3">
             <img src="/images/logo.png" alt="Celebra Momentos" className="h-14 w-14 object-contain" />
             <span className="text-[16px] font-black tracking-[-.03em]">Celebra<br /><span className="text-[#ee5264]">Momentos</span></span>
-          </div>
+          </Link>
           <p className="mt-5 max-w-[320px] text-sm leading-6 text-[#737b90]">
             {tx("Fotos que se convierten en detalles para regalar, compartir y recordar.", "Fotografias que se transformam em presentes para oferecer, partilhar e recordar.")}
           </p>
