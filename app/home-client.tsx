@@ -64,7 +64,7 @@ const reviews = [
       },
     }],
     es: {
-      quote: "Los imanes llegaron muy rápido y nos gustan mucho, quedan major de lo que nos esperábamos!",
+      quote: "Los imanes llegaron muy rápido y nos gustan mucho, quedan mejor de lo que nos esperábamos!",
       detail: "Imanes",
     },
     pt: {
@@ -104,7 +104,7 @@ const reviews = [
       },
     }],
     es: {
-      quote: "Le he Regalado a mi marido por Nuestro aniversario éste cuadro con una foto de nuestra luna de miel. He cogido un tamaño mediano y me gusta mucho como queda en el salón. El material de la madera también y cómo se cuelga también me gusta porque es algo diferente y le da un toque más bohemia.",
+      quote: "Le he Regalado a mi marido por Nuestro aniversario éste cuadro con una foto de nuestra luna de miel. He cogido un tamaño mediano y me gusta mucho como queda en el salón. El material de la madera también y cómo se cuelga también me gusta porque es algo diferente y le da un toque más bohemio.",
       detail: "Arte de pared",
     },
     pt: {
