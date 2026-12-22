@@ -60,9 +60,9 @@ export function TemplateCard({ template, language, featured = false }: { templat
       </div>
       <LoadingButton onClick={chooseAndWait} loadingLabel={<span className="sr-only">{language === "es" ? "Abriendo…" : "A abrir…"}</span>} className="focus-ring absolute bottom-4 right-4 flex h-11 w-11 items-center justify-center rounded-full bg-[#ee5264] text-white opacity-0 shadow-lg transition group-hover:opacity-100 sm:opacity-100" aria-label={`${language === "es" ? "Personalizar" : "Personalizar"} ${name}`}><Icon name="arrow" size={17} /></LoadingButton>
     </div>
-    <div className="p-5 sm:p-6">
-      <div className="flex items-start justify-between gap-4"><h2 className="text-lg font-black">{name}</h2><p className="shrink-0 text-xs font-black text-[#ee5264]"><span className="font-normal text-[#9297a4]">desde </span><Price value={template.price} /></p></div>
-      <p className="mt-3 min-h-[48px] text-justify text-sm leading-6 text-[#737b90]">{description}</p>
+    <div className="px-5 py-5 sm:px-6 sm:py-6">
+      <div className="flex items-start justify-between gap-4"><h2 className="min-w-0 flex-1 text-left text-lg font-black">{name}</h2><p className="shrink-0 text-xs font-black text-[#ee5264]"><span className="font-normal text-[#9297a4]">desde </span><Price value={template.price} /></p></div>
+      <p className="mt-2 min-h-[48px] w-full text-justify text-sm leading-6 text-[#737b90]">{description}</p>
       <p className="mt-3 text-[11px] font-bold text-[#59627b]">{template.imageCount} {language === "es" ? "fotos · Distribución fiel a la plantilla" : "fotografias · Distribuição fiel ao modelo"}</p>
       <LoadingButton onClick={chooseAndWait} loadingLabel={language === "es" ? "Abriendo…" : "A abrir…"} className="focus-ring mt-5 inline-flex items-center gap-2 rounded-full bg-[#182443] px-4 py-2.5 text-xs font-black text-white transition hover:bg-[#ee5264]">{language === "es" ? "Personalizar diseño" : "Personalizar design"}<Icon name="arrow" size={14} /></LoadingButton>
     </div>
