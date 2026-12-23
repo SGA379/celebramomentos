@@ -11,7 +11,7 @@ import { PostcardPreviewWindow, PostcardSideView, type PostcardSide } from "@/co
 import { magazineHeadline, magazineSubheadline, magazineInsideLeft, magazineInsideRight } from "@/components/magazine-card";
 import { LoadingButton, holdWhileNavigating } from "@/components/loading-button";
 import { PageIntro, Price, SiteFooter, SiteHeader, Toast } from "@/components/site";
-import { CARD_SIZES, DEFAULT_CARD_SIZE, cardSizeText, designCategories, frames, resolveFrame, templates } from "@/lib/data";
+import { CARD_SIZES, DEFAULT_CARD_SIZE, cardSizeText, designCategories, frames, resolveFrame, templates, type CardSize } from "@/lib/data";
 import { PackBanner, packHref } from "@/components/pack-banner";
 import { useBundleMode } from "@/lib/bundle-mode";
 import { usePublicSettings } from "@/lib/public-settings";
@@ -137,6 +137,7 @@ export default function CustomizePage() {
   useEffect(() => { trackPixel("ViewContent", { content_ids: [selectedProductId || template.id], content_name: template.name, content_type: "product", currency: "EUR", value: template.price }); }, [selectedProductId, template.id, template.name, template.price]);
   const frame = resolveFrame(chosenFrameId || cart.card.frameId);
   const isMagazine = Boolean(template.magazineStyle);
+  const cardBaseCents = useCardBaseCents(template, cardProduct);
   const isTraditional = Boolean(template.longText);
   const isCollage = template.id === "template-2";
   const rightPrimaryPhotoIndex = isTraditional ? 1 : isMagazine ? 2 : 3;
@@ -294,7 +295,7 @@ export default function CustomizePage() {
       }
       // No account needed: a guest's cart is kept in this browser and merged into their account if they sign
       // in later (components/cart-synchronizer.tsx); they can also pay as a guest (app/checkout/page.tsx).
-      if (!editItemId) trackPixel("AddToCart", { content_ids: [selectedProductId || template.id], content_name: cardProduct?.name || template.name, content_type: "product", currency: "EUR", value: (cardProduct?.priceCents ?? Math.round(template.price * 100)) / 100, contents: [{ id: selectedProductId || template.id, quantity: 1 }] });
+      if (!editItemId) trackPixel("AddToCart", { content_ids: [selectedProductId || template.id], content_name: cardProduct?.name || template.name, content_type: "product", currency: "EUR", value: (cardBaseCents + (settings.cardSizePrices[cart.card.size] ?? 0)) / 100, contents: [{ id: selectedProductId || template.id, quantity: 1 }] });
       const editing = editItemId ? cart.items.find((item) => item.id === editItemId) : undefined;
       const bundle = pack ? { id: pack.bundle.id, itemId: pack.item.id, instance: pack.instance, name: pack.bundle.name } : editing?.bundle ?? null;
       dispatch(saveCartItem({ id: editItemId || undefined, quantity: pack ? pack.item.quantity : editing?.quantity, bundle, productId: selectedProductId, productPriceCents: cardProduct?.priceCents ?? null, productName: cardProduct?.name ?? null, card: cart.card }));
@@ -470,6 +471,9 @@ export default function CustomizePage() {
                       {tx("Restablecer", "Repor")}
                     </button>
                   </div>
+
+                  {/* Card size (Small / A5): chosen here, on every face, so it is never buried in the last step. */}
+                  <CardSizePicker size={cart.card.size} onSelect={(id) => dispatch(setSize(id))} baseCents={cardBaseCents} prices={settings.cardSizePrices} inPack={Boolean(pack)} tx={tx} />
 
                   {/* Photo size recommendation: one card page of the chosen size at Prodigi's print size (lib/data.ts CARD_SIZES). */}
                   {activeSection !== "back" && (() => {
@@ -870,29 +874,6 @@ export default function CustomizePage() {
                         </span>
                       </label>
 
-                      <div>
-                        <p className="text-sm font-black">{tx("Tamaño físico de la tarjeta", "Tamanho físico do cartão")}</p>
-                        <div className="mt-2 grid grid-cols-2 gap-2">
-                          {CARD_SIZES.map((option) => (
-                            <button
-                              key={option.id}
-                              type="button"
-                              onClick={() => dispatch(setSize(option.id))}
-                              aria-pressed={cart.card.size === option.id}
-                              className={`focus-ring rounded-2xl border p-3 text-left transition ${
-                                cart.card.size === option.id
-                                  ? "border-[#ee5264] bg-[#fff0e8]"
-                                  : "border-[#dfd3cc] bg-white hover:border-[#ee5264]"
-                              }`}
-                            >
-                              <span className="block text-sm font-black">{option.label}</span>
-                              <span className="mt-1 block text-[11px] text-[#7c8191]">{option.dimensions}</span>
-                              {settings.cardSizePrices[option.id] > 0 && <span className="mt-1 block text-[11px] font-black text-[#ee5264]">+<Price value={settings.cardSizePrices[option.id] / 100} /></span>}
-                            </button>
-                          ))}
-                        </div>
-                      </div>
-
                     </div>
                   )}
 
@@ -1287,6 +1268,53 @@ function FrameStep({
   );
 }
 
+// Price of the card before its size is added: the attached Card product's, else the template's.
+// Template prices are edited in admin → Templates; the built-in price is only a fallback.
+function useCardBaseCents(template: (typeof templates)[number], cardProduct: { priceCents: number } | null) {
+  const [templatePriceCents, setTemplatePriceCents] = useState(Math.round(template.price * 100));
+  useEffect(() => {
+    let active = true;
+    setTemplatePriceCents(Math.round(template.price * 100));
+    fetch("/api/templates", { cache: "no-store" })
+      .then((response) => (response.ok ? response.json() : null))
+      .then((body) => {
+        const stored = (body?.templates as { slug: string; priceCents: number }[] | undefined)?.find((item) => item.slug === template.id);
+        if (active && stored) setTemplatePriceCents(stored.priceCents);
+      })
+      .catch(() => undefined);
+    return () => { active = false; };
+  }, [template.id, template.price]);
+  return cardProduct ? cardProduct.priceCents : templatePriceCents;
+}
+
+// Small / A5 chooser. Each option shows what the card costs in that size (card price + the size's
+// price from admin → Settings); the server re-prices the line from the same data. Inside a pack the
+// pack sets the card price and includes the standard size, so only the extra above it is shown.
+function CardSizePicker({ size, onSelect, baseCents, prices, inPack, tx }: { size: CardSize; onSelect: (id: CardSize) => void; baseCents: number; prices: Record<CardSize, number>; inPack: boolean; tx: (es: string, pt: string) => string }) {
+  return (
+    <div className="mt-5" role="group" aria-label={tx("Tamaño de la tarjeta", "Tamanho do cartão")}>
+      <p className="text-sm font-black">{tx("Tamaño de la tarjeta", "Tamanho do cartão")}</p>
+      <div className="mt-2 grid grid-cols-2 gap-2">
+        {CARD_SIZES.map((option) => (
+          <button
+            key={option.id}
+            type="button"
+            onClick={() => onSelect(option.id)}
+            aria-pressed={size === option.id}
+            className={`focus-ring rounded-2xl border p-3 text-left transition ${size === option.id ? "border-[#ee5264] bg-[#fff0e8]" : "border-[#dfd3cc] bg-white hover:border-[#ee5264]"}`}
+          >
+            <span className="block text-sm font-black">{option.label}</span>
+            <span className="mt-1 block text-[11px] text-[#7c8191]">{option.dimensions}</span>
+            <span className="mt-1 block text-sm font-black text-[#ee5264]">{inPack
+              ? ((prices[option.id] ?? 0) - (prices[DEFAULT_CARD_SIZE] ?? 0) > 0 ? <>+<Price value={((prices[option.id] ?? 0) - (prices[DEFAULT_CARD_SIZE] ?? 0)) / 100} /></> : tx("Incluido", "Incluído"))
+              : <Price value={(baseCents + (prices[option.id] ?? 0)) / 100} />}</span>
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
 function SummaryStep({
   cart,
   stepLabel,
@@ -1307,20 +1335,7 @@ function SummaryStep({
   const tx = (es: string, pt: string) => isPortuguese ? pt : es;
   const { settings } = usePublicSettings();
   const template = templates.find((item) => item.id === cart.card.templateId) || templates[0];
-  // Template prices are edited in admin → Templates; the built-in price is only a fallback.
-  const [templatePriceCents, setTemplatePriceCents] = useState(Math.round(template.price * 100));
-  useEffect(() => {
-    let active = true;
-    fetch("/api/templates", { cache: "no-store" })
-      .then((response) => (response.ok ? response.json() : null))
-      .then((body) => {
-        const stored = (body?.templates as { slug: string; priceCents: number }[] | undefined)?.find((item) => item.slug === template.id);
-        if (active && stored) setTemplatePriceCents(stored.priceCents);
-      })
-      .catch(() => undefined);
-    return () => { active = false; };
-  }, [template.id]);
-  const cardCents = cardProduct ? cardProduct.priceCents : templatePriceCents;
+  const cardCents = useCardBaseCents(template, cardProduct);
   const sizeCents = settings.cardSizePrices[cart.card.size] ?? 0;
   const totalCents = cardCents + sizeCents;
   const freeShipping = qualifiesForFreeShipping(settings.delivery, cart.card.delivery, totalCents);
@@ -1343,7 +1358,7 @@ function SummaryStep({
           </div>
           <div className="flex justify-between text-white/80">
             <span>{tx("Tamaño", "Tamanho")} {cardSizeText(cart.card.size)}</span>
-            {sizeCents ? <Price value={sizeCents / 100} /> : <span>{tx("Incluido", "Incluído")}</span>}
+            {sizeCents ? <span>+<Price value={sizeCents / 100} /></span> : <span>{tx("Incluido", "Incluído")}</span>}
           </div>
         </div>
         <div className="mt-5 flex justify-between text-lg font-black">
