@@ -319,7 +319,7 @@ function CatalogControls({ studio, es, sizeLabel, variantName, hideOption }: { s
   if (catalog.error && !selected) return <div role="alert" className="mt-6 rounded-2xl border border-[#f3c6c2] bg-[#fff0e8] p-4 text-sm font-bold text-[#c94758]">{catalog.error}<button type="button" onClick={catalog.reload} className="mt-3 block rounded-full bg-white px-4 py-2 text-xs font-black text-[#182443] shadow-sm">{es ? "Reintentar" : "Tentar novamente"}</button></div>;
   if (!selected) return <div className="mt-6 rounded-2xl border border-dashed border-[#e7cfc6] bg-[#fffaf5] p-5 text-center"><p className="text-sm font-black text-[#182443]">{es ? "Muy pronto disponible" : "Disponível muito em breve"}</p><p className="mt-1 text-xs leading-5 text-[#737b90]">{es ? "Estamos preparando este producto. Vuelve pronto o escríbenos si quieres un encargo especial." : "Estamos a preparar este produto. Volta em breve ou escreve-nos para uma encomenda especial."}</p></div>;
   const description = selected.kind === "WALL_ART"
-    ? selected.description?.replace(/\.?\s+Características:/, ".\nCaracterísticas:")
+  ? selected.description?.replace(/\.?\s+Características:/, ".\n\nCaracterísticas:")
     : selected.description;
   return <div className="mt-6 space-y-6">
     {studio.unavailable && <p role="status" className="rounded-xl border border-[#f3c6c2] bg-[#fff0e8] px-3 py-2.5 text-xs font-bold text-[#c94758]">{es ? "El producto que buscabas ya no está disponible. Te mostramos otro de la misma categoría." : "O produto que procuravas já não está disponível. Mostramos-te outro da mesma categoria."}</p>}
