@@ -11,6 +11,7 @@ import { AdminModal, OptionChips, ProviderBadges, Thumb, clickableRow, stopRowCl
 import { BrandLoader } from "@/components/loading";
 import { Price, StatusBadge, Toast } from "@/components/site";
 import { LoadingButton } from "@/components/loading-button";
+import { cardSizeText } from "@/lib/data";
 import { podProviderLabel } from "@/lib/products";
 
 type Fulfillment = { provider: string; mode: string; status: string; providerStatus: string | null; carrier: string | null; trackingNumber: string | null; trackingUrl: string | null; lastSyncedAt: string | null };
@@ -239,7 +240,7 @@ function OrderItemCard({ item }: { item: OrderItem }) {
       <div className="min-w-0 text-xs">
         {item.bundle && <p className="mb-1 inline-flex rounded-full bg-[#fff4d7] px-2.5 py-1 text-[10px] font-black text-[#896816]">Pack «{item.bundle.name}»</p>}
         <p className="text-sm font-black">{item.quantity} × {item.name}</p>
-        <p className="mt-0.5 text-[#737b90]">{item.kind ? KIND_LABEL[item.kind] || item.kind : "Product"}{item.cardSize ? ` · ${item.cardSize}` : ""} · <Price value={item.unitPrice} /> each · <b className="text-[#182443]"><Price value={item.unitPrice * item.quantity} /></b></p>
+        <p className="mt-0.5 text-[#737b90]">{item.kind ? KIND_LABEL[item.kind] || item.kind : "Product"}{item.cardSize ? ` · ${cardSizeText(item.cardSize)}` : ""} · <Price value={item.unitPrice} /> each · <b className="text-[#182443]"><Price value={item.unitPrice * item.quantity} /></b></p>
         {item.detail && <p className="mt-2 text-[#59627b]">{item.detail}</p>}
         <div className="mt-2"><OptionChips options={item.options} /></div>
         <dl className="mt-3 grid grid-cols-[96px_1fr] gap-x-2 gap-y-1">
