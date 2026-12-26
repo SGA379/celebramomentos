@@ -13,6 +13,7 @@ import { caseWindow, drawCasePreview } from "@/lib/case-preview";
 import { PackBanner } from "@/components/pack-banner";
 import { bundleVariantFromUrl, useBundleMode } from "@/lib/bundle-mode";
 import { trackPixel } from "@/lib/meta-pixel";
+import { trackPinterestAddToCart } from "@/lib/pinterest";
 import { CROP_LIMITS, DEFAULT_CROP, cropRect, mmToPx, normalizeCrop, normalizeMugCrops, type ImageCrop, type MugCrops } from "@/lib/crop";
 import { studioPhotoTarget, unavailableCombination } from "@/lib/pod/catalog";
 import { minimumPhotoSize, photoEnlargement, photoQuality, type PhotoQuality } from "@/lib/print-quality";
@@ -166,6 +167,7 @@ function useStudioCart(kind: StudioProductKind) {
       const draft = { id: editingItem?.id, quantity: pack ? pack.item.quantity : editingItem?.quantity, bundle, product: { ...product, preview }, card: { ...defaultCardCustomization(), delivery } };
       // No account needed: a guest's cart is kept in this browser and merged into their account if they sign
       // in later (components/cart-synchronizer.tsx); they can also pay as a guest (app/checkout/page.tsx).
+      if (!editingItem) trackPinterestAddToCart(product.priceCents / 100);
       if (!editingItem) trackPixel("AddToCart", { content_ids: [product.productId], content_name: product.name, content_type: "product", currency: "EUR", value: product.priceCents / 100, contents: [{ id: product.productId, quantity: 1 }] });
       dispatch(saveCartItem(draft));
       // A pack's product goes back to its pack, to customise the next one.

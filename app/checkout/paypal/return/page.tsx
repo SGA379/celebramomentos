@@ -11,6 +11,7 @@ import { SiteFooter, SiteHeader } from "@/components/site";
 import { clearCartItems, removeCartItems } from "@/lib/store";
 import { forgetCheckout, purchasedItemIds } from "@/lib/checkout-tracker";
 import { trackPurchaseOnce } from "@/lib/meta-pixel";
+import { trackPinterestCheckoutOnce } from "@/lib/pinterest";
 import { trackPurchaseConversionOnce } from "@/lib/purchase-conversion";
 import { cleanPurchaseItems } from "@/lib/purchase-items";
 
@@ -47,6 +48,7 @@ export default function PayPalReturnPage() {
           forgetCheckout();
           setDetails(readConfirmedOrder(body.order));
           trackPurchaseOnce(body.order?.id || "", Number(body.order?.amount), body.livePayment === true);
+          trackPinterestCheckoutOnce({ orderNumber: body.order?.id || "", value: Number(body.order?.amount), livePayment: body.livePayment === true, items: cleanPurchaseItems(body.purchaseItems) });
           trackPurchaseConversionOnce({ orderNumber: body.order?.id || "", value: Number(body.order?.amount), currency: body.order?.currency || "", livePayment: body.livePayment === true, items: cleanPurchaseItems(body.purchaseItems) });
         }
         setState(body.status as State);

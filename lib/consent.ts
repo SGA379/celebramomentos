@@ -1,10 +1,11 @@
 "use client";
 
 // Cookie consent for optional cookies (analytics: Google Analytics via Google Tag
-// Manager; marketing: the Meta Pixel). Technical cookies
+// Manager; marketing: the Meta Pixel and the Pinterest Tag). Technical cookies
 // (session, cart, language) do not need consent. The choice lives in this
 // browser only; nothing optional loads until the visitor accepts.
-const KEY = "celebra-cookie-consent-v1";
+// The version goes up when the banner names a new service, so everyone is asked again (v2: Pinterest).
+const KEY = "celebra-cookie-consent-v2";
 const EVENT = "celebra:consent";
 export const OPEN_SETTINGS_EVENT = "celebra:cookie-settings";
 
