@@ -1,4 +1,4 @@
-import { randomUUID } from "crypto";
+import { createHmac, randomUUID } from "crypto";
 import bcrypt from "bcryptjs";
 import { SignJWT, jwtVerify } from "jose";
 import { cookies } from "next/headers";
@@ -75,8 +75,14 @@ export function clearAdminCookie(response: NextResponse) {
   response.cookies.set(ADMIN_COOKIE, "", { httpOnly: true, secure: process.env.NODE_ENV === "production", sameSite: "lax", path: "/", maxAge: 0 });
 }
 
-export async function createCustomerSession(customerId: string) {
-  return new SignJWT({ typ: "customer" })
+// Identifies a password without revealing anything about it: it changes whenever the password is set again
+// (the stored hash has a new salt every time). Sessions and reset links carry it, so both stop working then.
+export function passwordMark(passwordHash: string | null | undefined) {
+  return createHmac("sha256", secret()).update(`password:${passwordHash ?? ""}`).digest("hex").slice(0, 24);
+}
+
+export async function createCustomerSession(customerId: string, passwordHash?: string | null) {
+  return new SignJWT({ typ: "customer", ...(passwordHash ? { pwd: passwordMark(passwordHash) } : {}) })
     .setProtectedHeader({ alg: "HS256" })
     .setSubject(customerId)
     .setIssuedAt()
@@ -90,7 +96,11 @@ export async function getCustomerSession() {
   try {
     const { payload } = await jwtVerify(token, secret());
     if (!payload.sub || payload.typ !== "customer") return null;
-    return prisma.customer.findUnique({ where: { id: payload.sub }, select: { id: true, email: true, name: true, phone: true, createdAt: true, passwordHash: true } });
+    const customer = await prisma.customer.findUnique({ where: { id: payload.sub }, select: { id: true, email: true, name: true, phone: true, createdAt: true, passwordHash: true } });
+    // The password was changed after this session started: it ends, on every device. Sessions from before
+    // sessions carried the mark (up to 30 days old) are still accepted, so nobody is signed out by an update.
+    if (customer && typeof payload.pwd === "string" && payload.pwd !== passwordMark(customer.passwordHash)) return null;
+    return customer;
   } catch {
     return null;
   }

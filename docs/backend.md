@@ -18,7 +18,15 @@ The schema covers admin roles, catalog products and variants, postcard templates
 - `POST /api/admin/logout` clears the session.
 - `GET /api/admin/me` returns the current admin without the password hash.
 - `GET|POST|PATCH|DELETE /api/admin/products` provides authenticated catalog CRUD (OWNER/ADMIN can write, EDITOR can read). DELETE removes the product; past orders keep their line name/price, and carts that still reference it are rejected at checkout. Setting `active: false` hides a product without deleting it.
-- `POST /api/uploads/presign` creates a signed Cloudinary upload request; `/api/uploads/complete` verifies the returned Cloudinary signature and records asset metadata.
+- `POST /api/uploads/presign` creates a signed Cloudinary upload request; `/api/uploads/complete` verifies the returned Cloudinary signature and records asset metadata, with the image's width and height (a print file of unknown size is never sent to a print shop).
+- `GET /api/admin/stats` returns the dashboard figures. On the production site, test payments are left out.
+- `POST /api/admin/messages` saves a reply to a contact message and emails it to the customer (`lib/server/customer-email.ts`). A guest has no account page to read it on, so their message stays open when the email could not be sent, and the admin page says so.
+
+## Customer accounts
+
+- `POST /api/auth/password` emails a link to set a new password; `PUT` sets it. The link lasts one hour, works once, and stops working when the password changes. The answer is the same whether or not the account exists. It needs the SMTP settings used by the order emails.
+- A customer session stops working on every device when the password changes. Changing the email or the password needs the current password.
+- Emails to customers are only sent by the production site. Elsewhere they go to `ORDER_EMAIL_TEST_RECIPIENT`, or nowhere if it is not set.
 
 ## Product catalog
 
@@ -38,6 +46,9 @@ The schema covers admin roles, catalog products and variants, postcard templates
   - Wall Art: the preview is a poster with a hanger (`components/poster-hanger.tsx`). An option named like "Marco"/"Frame" drives the hanger colour (Blanco, Madera natural, Madera oscura, Negro), and one named "Orientación" drives vertical/horizontal.
   - Magnets: rectangular 7,6 × 5,1 cm. Each pack is a size whose "Photos" value is the number of magnets (1/3/5/10).
   - Phone cases: case types (Clear, Tough) are sizes. An option named "Modelo" lists the phone models; long lists show as a dropdown.
+    - The photo is placed by the customer: whole photo or filled case, zoom, and moves in both directions (`lib/photo-frame.ts`, shared with the calendars). What a whole photo leaves free is filled with a blurred copy of it. There is no face detection: a photo whose shape does not suit the case starts whole, and the customer decides what is cut.
+    - The placement is saved with the cart line, and the print file is made from it at the exact size of the model's print area (`lib/pod/artwork.ts`), so it matches the preview. Lines saved before placements existed keep their old crop.
+    - Admin → Print orders → an unsent, failed or cancelled phone case → "Adjust or replace the photo" (`POST /api/admin/pod`, action `place`) makes a new print file from the same photo or another uploaded one. The customer's order and photo are kept as they were.
   - Mugs: sizes 11 oz / 15 oz. Handle/inside colours follow PRODUCTS.pdf (11 oz: Negro, Rojo, Naranja, Azul, Rosa, Amarillo; 15 oz: Negro, Azul marino, Rojo, Azul, Rosa) unless the product defines its own "Color" option.
   - Calendars: 12 month slots, one photo per month. The product's photo count is how many are required (new calendars default to 12).
 - The three card templates (Tradicional `template-3`, Collage `template-2`, Magazine `template-magazine`) are for Cards only. A Card product stores its template in `metadata.templateSlug`; other kinds cannot have one, and the API rejects any attempt to add one.

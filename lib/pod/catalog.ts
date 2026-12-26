@@ -13,6 +13,7 @@
 //   API per order item (chosen by the customer from the live catalog), not from this file.
 import type { PodProvider } from "@prisma/client";
 import { mmToPx, type ImageCrop, type MugCrops } from "@/lib/crop";
+import type { PhotoPlacement } from "@/lib/photo-frame";
 import { POSTER_DPI } from "@/lib/print-quality";
 import { gelatoFormatMm, type PrintSpec } from "./artwork";
 import { GELATO_CALENDAR_UIDS, GELATO_POSTER_HANGER_UIDS, GELATO_POSTER_HANGER_UIDS_BY_PAPER, GELATO_TOUGH_CASE_UIDS, gelatoCalendarPageMm, WALL_ART_POSTER_PAPER, type GelatoPosterPaper } from "./gelato-catalog";
@@ -29,8 +30,9 @@ export type ItemContext = {
   cardSize: string | null;
   cardSku: string | null;
   // Phone cases: the Printeers product (phone model) the customer chose, its print area
-  // and how the photo was framed, all checked against the Printeers API at checkout.
-  printeers?: { productReference: string; printMm: { width: number; height: number } | null; crop: ImageCrop | null } | null;
+  // and how the photo was framed, all checked against the Printeers API at checkout. placement: where the customer
+  // put the photo; cases designed before it could be shown whole have only a crop.
+  printeers?: { productReference: string; printMm: { width: number; height: number } | null; crop: ImageCrop | null; placement?: PhotoPlacement | null } | null;
   // Mugs use this same crop for the complete Printful wrap canvas.
   crop?: ImageCrop | null;
   // New mug designs have one independently framed upload for each side.
@@ -206,7 +208,7 @@ function mapPrinteers(ctx: ItemContext): ItemMapping {
   if (!productRef) return { units: [], issues: [blocker("printeers_product_missing", `No Printeers product for "${optionValue(ctx.options, /modelo|model|movil|móvil|telem/i) || ctx.productName}": the case was ordered before its product was linked to Printeers. It cannot be made automatically: delete the order (and refund it if it was paid for real), or handle it by hand.`)] };
   if (!area?.width || !area.height) return { units: [], issues: [blocker("printeers_print_area_missing", `Printeers did not give a print area for ${productRef}`)] };
   if (!ctx.photoCount) return { units: [], issues: [blocker("missing_photos", "The order has no case photo")] };
-  const spec: PrintSpec = { area: "default", kind: "photo", photoIndex: 0, fit: "fill", width: mmToPx(area.width), height: mmToPx(area.height), format: "jpg", crop: ctx.printeers?.crop || null };
+  const spec: PrintSpec = { area: "default", kind: "photo", photoIndex: 0, fit: "fill", width: mmToPx(area.width), height: mmToPx(area.height), format: "jpg", crop: ctx.printeers?.crop || null, ...(ctx.printeers?.placement ? { placement: ctx.printeers.placement } : {}) };
   return { units: [{ productRef, specs: [spec] }], issues: [] };
 }
 

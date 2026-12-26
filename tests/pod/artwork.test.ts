@@ -13,8 +13,8 @@ describe("print file URLs", () => {
   it("repeats one framed mug design on both halves of the wrap", () => {
     const result = printFileUrl(upload, photo({ width: 2700, height: 1050, crop: { zoom: 1, x: 0.5, y: 0.5 }, repeat: true }), { width: 4000, height: 3000 });
     expect(result).toContain("c_scale,w_1350,h_1050/c_pad,g_west,b_white,w_2700,h_1050/");
-    expect(result).toContain("l_celebramomentos:customer_upload:2026-11-01:abc,c_crop,");
-    expect(result).toContain("c_scale,w_1350,h_1050/fl_layer_apply,g_east/q_100,f_jpg/");
+    // The second half is cut and scaled in separate steps (see the test below).
+    expect(result).toContain("/l_celebramomentos:customer_upload:2026-11-01:abc/c_crop,g_north_west,x_71,y_0,w_3857,h_3000/c_scale,w_1350,h_1050/fl_layer_apply,g_east/q_100,f_jpg/");
   });
 
   it("composes different front and back mug uploads into the same wrap", () => {
@@ -22,8 +22,19 @@ describe("print file URLs", () => {
     const spec = { area: "default", kind: "mug" as const, photoIndex: 0, backPhotoIndex: 1, width: 2700, height: 1050, format: "jpg" as const, crop: { zoom: 1, x: 0.5, y: 0.5 }, backCrop: { zoom: 1.5, x: 0.8, y: 0.2 } };
     const result = mugFileUrl(upload, back, spec, { width: 2400, height: 1800 }, { width: 1800, height: 2400 });
     expect(result).toContain("c_scale,w_1350,h_1050/c_pad,g_west,b_white,w_2700,h_1050/");
-    expect(result).toContain("l_celebramomentos:customer_upload:2026-11-01:back,c_crop,");
-    expect(result).toContain("fl_layer_apply,g_east/q_100,f_jpg/");
+    expect(result).toContain("/l_celebramomentos:customer_upload:2026-11-01:back/c_crop,g_north_west,x_480,y_293,w_1200,h_933/c_scale,w_1350,h_1050/fl_layer_apply,g_east/q_100,f_jpg/");
+  });
+
+  it("never puts two resizes in one step: Cloudinary obeys only the last, which printed the back of mugs uncropped and stretched", () => {
+    const size = { width: 1800, height: 2400 };
+    const crop = { zoom: 1.5, x: 0.8, y: 0.2 };
+    const urls = [
+      printFileUrl(upload, photo({ width: 2700, height: 1050, crop, repeat: true }), size),
+      printFileUrl(upload, photo({ width: 791, height: 1772, crop }), size),
+      ...(["contain", "cover"] as const).flatMap((fit) => (["blur", "plain"] as const).map((background) => printFileUrl(upload, photo({ width: 791, height: 1772, placement: { fit, zoom: 1.7, x: 0.2, y: 0.9, background } }), size))),
+      mugFileUrl(upload, upload.replace("abc", "back"), { area: "default", kind: "mug", photoIndex: 0, backPhotoIndex: 1, width: 2700, height: 1050, format: "jpg", crop, backCrop: crop }, size, size)!,
+    ];
+    for (const url of urls) for (const step of url.split("/image/upload/")[1].split("/")) expect((step.match(/(^|,)c_/g) || []).length, step).toBeLessThanOrEqual(1);
   });
 
   it("pads the whole photo on white for mugs", () => {

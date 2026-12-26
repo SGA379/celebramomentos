@@ -1,6 +1,7 @@
 "use client";
 
 import { HOMEPAGE_IMAGE_DEFAULTS } from "@/lib/homepage-images";
+import { webImage } from "@/lib/web-image";
 
 // The three example cards of the home page section "Hecho por vosotros" / "Feito por vocês" (Customer creations).
 // Each card is only a picture, with no card frame, title or stickers: the image uploaded in admin → Homepage,
@@ -64,7 +65,7 @@ export function ShowcaseCard({ variant, language }: ShowcaseCardProps) {
       <div className="absolute inset-[7%] rounded-[12px] bg-[#f8f0e8] shadow-inner" />
       <img src={graduation ? "/images/floral-clean.png" : "/images/birthday-lights-frame.png"} alt="" aria-hidden="true" className={`absolute inset-0 ${graduation ? "z-0" : "z-20"} h-full w-full object-fill`} />
       <div className={`absolute z-10 overflow-hidden rounded-[10px] bg-[#eadfd7] shadow-[0_8px_18px_rgba(74,43,35,.16)] ${graduation ? "inset-x-[16%] top-[13%] h-[53%]" : "left-[23%] right-[23%] top-[15%] h-[45%]"}`}>
-        <img src={graduation ? "/images/graduation-celebration.png" : "/images/birthday-celebration.png"} alt={photoAlt[variant][language]} className="h-full w-full object-cover" style={{ objectPosition: graduation ? "center 35%" : "center 30%" }} />
+        <img src={webImage(graduation ? "/images/graduation-celebration.png" : "/images/birthday-celebration.png")} alt={photoAlt[variant][language]} className="h-full w-full object-cover" style={{ objectPosition: graduation ? "center 35%" : "center 30%" }} />
       </div>
       <div className={`absolute z-30 text-center ${graduation ? "inset-x-[18%] bottom-[13%]" : "left-[21%] right-[21%] bottom-[25%]"}`}>
         <div className="mx-auto inline-block max-w-full px-[5%] py-[2.5%]">

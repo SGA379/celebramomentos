@@ -5,7 +5,7 @@
 // server's answer. An applied code can be removed, and one that stops being valid (expired,
 // used up, cart changed) is flagged with the reason.
 import { useRef, useState } from "react";
-import { LoadingButton } from "@/components/loading-button";
+import { LoadingButton, messageOf } from "@/components/loading-button";
 import { checkDiscountCode, type DiscountQuote } from "@/lib/cart-quote";
 import type { CartItem } from "@/lib/store";
 
@@ -26,7 +26,7 @@ export function DiscountBox({ items, appliedCode, verdict, onApply, onRemove }: 
       const result = await checkDiscountCode(items, code);
       if (result.valid) { onApply(result.code); setText(""); } else setError(result.message);
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : "No hemos podido comprobar el código. Inténtalo de nuevo.");
+      setError(messageOf(reason, "No hemos podido comprobar el código. Inténtalo de nuevo."));
     } finally {
       lock.current = false;
       setBusy(false);

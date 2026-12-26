@@ -6,6 +6,8 @@ import { CatalogError } from "./errors";
 
 export function handleApiError(error: unknown) {
   if (error instanceof CatalogError) return NextResponse.json({ error: error.message }, { status: error.status });
+  // The request body was not JSON (request.json()): the caller's mistake, not a server error.
+  if (error instanceof SyntaxError) return NextResponse.json({ error: "The request is not valid JSON" }, { status: 400 });
   if (error instanceof ZodError) return NextResponse.json({ error: "Validation failed", details: error.flatten() }, { status: 400 });
   if (error instanceof Prisma.PrismaClientKnownRequestError) {
     if (error.code === "P2002") return NextResponse.json({ error: "A record with these details already exists" }, { status: 409 });

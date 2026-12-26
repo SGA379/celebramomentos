@@ -36,7 +36,7 @@ type EmailOrder = { number: string; currency: string; totalCents: number; items:
 // this email is the guest's record of the order.
 type EmailOptions = { siteUrl?: string; test?: boolean; guest?: boolean };
 
-const escapeHtml = (value: string) => value.replace(/[&<>"']/g, (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[char] as string);
+export const escapeHtml = (value: string) => value.replace(/[&<>"']/g, (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[char] as string);
 const money = (cents: number, currency: string) => new Intl.NumberFormat("es-ES", { style: "currency", currency: currency.toUpperCase() }).format(cents / 100);
 
 // Links in the email always point to the public shop (a local development URL would not open for the customer).

@@ -95,9 +95,10 @@ export async function POST(request: NextRequest) {
       }
     });
   } catch (error) {
-    if (error instanceof Stripe.errors.StripeError) return NextResponse.json({ error: "Webhook processing failed" }, { status: 500 });
     // A duplicate event is already fully processed and is safe to acknowledge.
     if (isDuplicateEvent(error)) return NextResponse.json({ received: true });
+    // Answered with 500 so Stripe delivers it again; logged, because a payment is waiting to be recorded.
+    console.error("Stripe webhook could not be processed", { eventId: event.id, type: event.type, orderId, message: error instanceof Error ? error.message.slice(0, 200) : "unknown" });
     return NextResponse.json({ error: "Webhook processing failed" }, { status: 500 });
   }
   // The payment is verified (signed Stripe event): send the order to the print shops.

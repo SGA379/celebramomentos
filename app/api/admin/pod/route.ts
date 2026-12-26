@@ -5,8 +5,9 @@ import { requireAdmin } from "@/lib/server/auth";
 import { handleApiError, jsonError } from "@/lib/server/http";
 import { prisma } from "@/lib/server/prisma";
 import { itemCustomization } from "@/lib/server/orders";
+import { MAX_STORED_ZOOM } from "@/lib/photo-frame";
 import { podAutoSubmit, podMode, webhookSecret } from "@/lib/pod/config";
-import { attachDesignPages, attachPrintFile, cancelFulfillment, confirmDraft, orderPaymentState, prepareFulfillments, unpreparedOrdersWhere, readArtwork, readIssues, refreshReadiness, recordManualSubmission, resendFulfillment, resetPrintFile, strandedInTest, submitFulfillment, syncFulfillment, syncStaleFulfillments, takeOverFulfillment } from "@/lib/pod/fulfillment";
+import { attachDesignPages, attachPrintFile, cancelFulfillment, confirmDraft, orderPaymentState, placePrintPhoto, prepareFulfillments, unpreparedOrdersWhere, readArtwork, readIssues, refreshReadiness, recordManualSubmission, resendFulfillment, resetPrintFile, strandedInTest, submitFulfillment, syncFulfillment, syncStaleFulfillments, takeOverFulfillment } from "@/lib/pod/fulfillment";
 import { podAdapter } from "@/lib/pod/providers";
 import { checkGelatoApi } from "@/lib/pod/providers/gelato";
 import { checkPrintfulApi } from "@/lib/pod/providers/printful";
@@ -34,6 +35,8 @@ const actionSchema = z.discriminatedUnion("action", [
   z.object({ action: z.literal("register_webhook"), provider: z.literal("PRINTFUL") }),
   z.object({ action: z.literal("attach"), itemId: z.string().cuid(), unit: z.number().int().min(0).max(50), area: z.string().trim().min(1).max(40), url: z.string().trim().url().max(2000).refine((value) => value.startsWith("https://"), "The print file must be an https:// URL") }),
   z.object({ action: z.literal("reset"), itemId: z.string().cuid(), unit: z.number().int().min(0).max(50), area: z.string().trim().min(1).max(40) }),
+  // A phone case photo placed again by an admin (lib/pod/fulfillment.ts placePrintPhoto).
+  z.object({ action: z.literal("place"), itemId: z.string().cuid(), unit: z.number().int().min(0).max(50), area: z.string().trim().min(1).max(40), photo: z.string().trim().url().max(2000).startsWith("https://"), placement: z.object({ fit: z.enum(["contain", "cover"]), zoom: z.number().min(1).max(MAX_STORED_ZOOM), x: z.number().min(0).max(1), y: z.number().min(0).max(1), background: z.enum(["blur", "plain"]) }) }),
   z.object({ action: z.literal("design"), itemId: z.string().cuid(), pages: z.array(z.object({ side: z.enum(["front", "inside-left", "inside-right", "back"]), url: z.string().trim().url().max(2000).startsWith("https://") })).length(4) }),
 ]);
 
@@ -125,11 +128,12 @@ export async function POST(request: NextRequest) {
       case "prepare": result = await prepareFulfillments(input.orderId); break;
       case "register_webhook": result = await registerWebhook(input.provider); break;
       case "attach": result = await attachPrintFile(input.itemId, { unit: input.unit, area: input.area, url: input.url }); break;
+      case "place": result = await placePrintPhoto(input.itemId, { unit: input.unit, area: input.area, photo: input.photo, placement: input.placement }); break;
       case "reset": result = await resetPrintFile(input.itemId, { unit: input.unit, area: input.area }); break;
       case "design": result = await attachDesignPages(input.itemId, input.pages); break;
     }
     const entityId = "id" in input ? input.id : "orderId" in input ? input.orderId : "itemId" in input ? input.itemId : input.provider;
-    await prisma.auditLog.create({ data: { adminUserId: admin!.id.startsWith("local") ? null : admin!.id, action: `POD_${input.action.toUpperCase()}`, entity: "PodFulfillment", entityId, metadata: input.action === "record_manual" ? { action: input.action, providerOrderId: input.providerOrderId, submittedAt: input.submittedAt, note: input.note || null, adminEmail: admin!.email ?? null, result: result as Prisma.InputJsonValue } : { action: input.action } } });
+    await prisma.auditLog.create({ data: { adminUserId: admin!.id.startsWith("local") ? null : admin!.id, action: `POD_${input.action.toUpperCase()}`, entity: "PodFulfillment", entityId, metadata: input.action === "record_manual" ? { action: input.action, providerOrderId: input.providerOrderId, submittedAt: input.submittedAt, note: input.note || null, adminEmail: admin!.email ?? null, result: result as Prisma.InputJsonValue } : input.action === "place" ? { action: input.action, unit: input.unit, area: input.area, photo: input.photo, placement: input.placement } : { action: input.action } } });
     const failed = result && typeof result === "object" && "ok" in result && (result as { ok: boolean }).ok === false;
     return NextResponse.json({ result }, { status: failed ? 409 : 200 });
   } catch (reason) {

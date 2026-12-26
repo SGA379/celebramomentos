@@ -18,7 +18,7 @@ export async function POST(request: NextRequest) {
     }
     await attempt.succeeded();
     const response = NextResponse.json({ user: publicCustomer(customer) });
-    setCustomerCookie(response, await createCustomerSession(customer.id));
+    setCustomerCookie(response, await createCustomerSession(customer.id, customer.passwordHash));
     return response;
   } catch (error) {
     return handleApiError(error);

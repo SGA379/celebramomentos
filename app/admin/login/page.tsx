@@ -53,7 +53,7 @@ export default function AdminLoginPage() {
     <aside className="relative hidden overflow-hidden bg-[#182443] p-12 text-white lg:flex lg:flex-col lg:justify-between">
       <div aria-hidden="true" className="pointer-events-none absolute -right-24 -top-24 h-96 w-96 rounded-full bg-[#ee5264]/20 blur-3xl" />
       <div aria-hidden="true" className="pointer-events-none absolute -bottom-32 -left-20 h-96 w-96 rounded-full bg-[#f6c667]/15 blur-3xl" />
-      <Link href="/" className="relative flex w-fit items-center gap-3"><img src="/images/logo.png" alt="Celebra Momentos" className="h-12 w-12 rounded-full bg-white object-contain p-0.5" /><span className="text-sm font-black leading-tight">Celebra Momentos<br /><span className="text-[#f6c667]">Admin</span></span></Link>
+      <Link href="/" className="relative flex w-fit items-center gap-3"><img src="/images/logo-256.png" alt="Celebra Momentos" className="h-12 w-12 rounded-full bg-white object-contain p-0.5" /><span className="text-sm font-black leading-tight">Celebra Momentos<br /><span className="text-[#f6c667]">Admin</span></span></Link>
       <div className="relative max-w-md">
         <p className="text-[10px] font-black uppercase tracking-[.22em] text-[#f6c667]">Private workspace</p>
         <h2 className="mt-4 text-4xl font-black leading-[1.1] tracking-[-.04em]">Run your store with clarity.</h2>
@@ -64,7 +64,7 @@ export default function AdminLoginPage() {
     </aside>
     <section className="flex items-center justify-center px-5 py-12">
       <div className="w-full max-w-[420px]">
-        <Link href="/" className="mx-auto mb-8 flex w-fit items-center gap-3 lg:hidden"><img src="/images/logo.png" alt="Celebra Momentos" className="h-11 w-11 rounded-full object-contain" /><span className="text-sm font-black leading-tight text-[#182443]">Celebra<br /><span className="text-[#ee5264]">Admin</span></span></Link>
+        <Link href="/" className="mx-auto mb-8 flex w-fit items-center gap-3 lg:hidden"><img src="/images/logo-256.png" alt="Celebra Momentos" className="h-11 w-11 rounded-full object-contain" /><span className="text-sm font-black leading-tight text-[#182443]">Celebra<br /><span className="text-[#ee5264]">Admin</span></span></Link>
         <div className="rounded-[28px] border border-[#eadbd3] bg-white p-7 shadow-[0_24px_70px_rgba(24,36,67,.10)] sm:p-9">
           <span className="flex h-12 w-12 items-center justify-center rounded-2xl bg-[#fff0e8] text-[#ee5264]"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><rect x="4" y="11" width="16" height="10" rx="2" /><path d="M8 11V7a4 4 0 0 1 8 0v4" /></svg></span>
           <h1 className="mt-5 text-3xl font-black tracking-[-.04em] text-[#182443]">Welcome back</h1>

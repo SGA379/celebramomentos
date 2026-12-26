@@ -105,12 +105,12 @@ async function resolveCatalogSelection(selection: CatalogSelection): Promise<Cat
   // A mug designed with the two-sided studio (it carries the framing of each side) is printed from two
   // independent images, so both must be there; a one-image mug is only an older cart line (no framing).
   if (selection.productKind === "MUG" && selection.mugCrops && !(photos[0] && photos[1])) throw new CatalogError("Sube una imagen para la parte frontal de la taza y otra para la trasera.", 400);
-  // Only calendars have framed photos. The key is left out otherwise, so every other cart line keeps the
-  // fingerprint it was saved with (lib/server/cart.ts).
+  // Only calendars and phone cases have placed photos. The key is left out otherwise, so every other cart line keeps
+  // the fingerprint it was saved with (lib/server/cart.ts), and so does a phone case designed with a crop only.
   const { photoFrames, ...chosenSelection } = selection;
   return {
     ...chosenSelection,
-    ...(calendar && photoFrames ? { photoFrames: photos.map((photo, index) => (photo && photoFrames[index] ? normalizePhotoFrame(photoFrames[index]) : null)) } : {}),
+    ...((calendar || (printeers && photoFrames?.[0])) && photoFrames ? { photoFrames: photos.map((photo, index) => (photo && photoFrames[index] ? normalizePhotoFrame(photoFrames[index]) : null)) } : {}),
     options,
     photos,
     priceCents,

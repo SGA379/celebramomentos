@@ -320,7 +320,7 @@ export function SiteHeader({ active = "" }: { active?: string }) {
           </button>
 
           <Link href="/" className="flex shrink-0 items-center gap-3 focus-ring rounded-xl py-1" aria-label="Celebra Momentos, inicio">
-            <img src="/images/logo.png" alt="Celebra Momentos" className="h-14 w-14 sm:h-16 sm:w-16 object-contain shrink-0 transition-transform hover:scale-105" />
+            <img src="/images/logo-256.png" alt="Celebra Momentos" className="h-14 w-14 sm:h-16 sm:w-16 object-contain shrink-0 transition-transform hover:scale-105" />
             <span className="text-[16px] font-black leading-tight tracking-[-.03em]">
               Celebra<br />
               <span className="text-[#ee5264]">Momentos</span>
@@ -462,7 +462,7 @@ export function SiteFooter() {
       <div className="container grid gap-10 md:grid-cols-[1.45fr_1fr_1fr] md:gap-16">
         <div>
           <Link href="/" className="flex items-center gap-3">
-            <img src="/images/logo.png" alt="Celebra Momentos" className="h-14 w-14 object-contain" />
+            <img src="/images/logo-256.png" alt="Celebra Momentos" className="h-14 w-14 object-contain" />
             <span className="text-[16px] font-black tracking-[-.03em]">Celebra<br /><span className="text-[#ee5264]">Momentos</span></span>
           </Link>
           <p className="mt-5 max-w-[320px] text-sm leading-6 text-[#737b90]">

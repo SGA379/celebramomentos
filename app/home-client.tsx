@@ -4,6 +4,7 @@ import { usePublicSettings } from "@/lib/public-settings";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { CatalogProduct, ProductKind } from "@/lib/products";
 import { HOMEPAGE_IMAGE_DEFAULTS, type HomepageImageId, type HomepageImages } from "@/lib/homepage-images";
+import { webImage } from "@/lib/web-image";
 import Link from "next/link";
 import Image from "next/image";
 import { useSelector } from "react-redux";
@@ -478,7 +479,7 @@ export default function Home({ homepageImages, bundles = [] }: { homepageImages:
               <div className="absolute -inset-5 rotate-2 rounded-[34px] bg-[#f4d4c7]" />
               <div className="relative overflow-hidden rounded-[28px] border-[10px] border-white shadow-2xl shadow-[#8a564c]/20">
                 <img
-                  src={img("hero")}
+                  src={webImage(img("hero"))}
                   alt={
                     es
                       ? "Tarjeta, cuadro, calendario, funda, taza e imanes personalizados"
@@ -535,7 +536,9 @@ export default function Home({ homepageImages, bundles = [] }: { homepageImages:
                     {category.frameImage ? (
                       <>
                         <img
-                          src={category.image}
+                          src={webImage(category.image)}
+                          loading="lazy"
+                          decoding="async"
                           alt={category.alt ?? ""}
                           className="absolute inset-0 h-full w-full object-cover transition duration-700 group-hover:scale-105"
                           style={{ objectPosition: category.position }}
@@ -548,7 +551,9 @@ export default function Home({ homepageImages, bundles = [] }: { homepageImages:
                       </>
                     ) : (
                       <img
-                        src={category.image}
+                        src={webImage(category.image)}
+                        loading="lazy"
+                        decoding="async"
                         alt={category.alt ?? ""}
                         className={`h-full w-full object-cover transition duration-700 group-hover:scale-105 ${
                           // The built-in phone case image is a collage that needs the zoom; an uploaded image is shown as is.
@@ -664,7 +669,9 @@ export default function Home({ homepageImages, bundles = [] }: { homepageImages:
                   {/* Photo background + readability overlay */}
                   <div className="absolute inset-0 overflow-hidden">
                     <img
-                      src={step.image}
+                      src={webImage(step.image)}
+                      loading="lazy"
+                      decoding="async"
                       alt={step.alt}
                       className="h-full w-full object-cover transition duration-700 group-hover:scale-105"
                     />
@@ -748,7 +755,9 @@ export default function Home({ homepageImages, bundles = [] }: { homepageImages:
                   {/* Photo background + readability overlay */}
                   <div className="absolute inset-0 overflow-hidden">
                     <img
-                      src={moment.image}
+                      src={webImage(moment.image)}
+                      loading="lazy"
+                      decoding="async"
                       alt={moment.alt}
                       className="h-full w-full object-cover transition duration-700 group-hover:scale-105"
                     />
@@ -813,7 +822,9 @@ export default function Home({ homepageImages, bundles = [] }: { homepageImages:
               >
                 <div className="relative aspect-[3/4] overflow-hidden">
                   <img
-                    src={img("inspire.single")}
+                    src={webImage(img("inspire.single"))}
+                    loading="lazy"
+                    decoding="async"
                     alt={
                       es
                         ? "Arte de pared personalizada — póster enmarcado"
@@ -845,7 +856,9 @@ export default function Home({ homepageImages, bundles = [] }: { homepageImages:
               >
                 <div className="relative aspect-[3/4] overflow-hidden">
                   <img
-                    src={img("inspire.sizes")}
+                    src={webImage(img("inspire.sizes"))}
+                    loading="lazy"
+                    decoding="async"
                     alt={imageAlt("inspire.sizes")}
                     className="h-full w-full object-cover transition duration-700 group-hover:scale-105"
                   />
@@ -873,7 +886,9 @@ export default function Home({ homepageImages, bundles = [] }: { homepageImages:
               >
                 <div className="relative aspect-[3/4] overflow-hidden">
                   <img
-                    src={img("inspire.gifts")}
+                    src={webImage(img("inspire.gifts"))}
+                    loading="lazy"
+                    decoding="async"
                     alt={
                       es
                         ? "Productos personalizados — tarjetas, tazas, calendarios, imanes, fundas"
@@ -1429,13 +1444,13 @@ function Transformation({
     <article className="group rounded-[32px] border border-white/10 bg-white/[.06] p-5 shadow-2xl shadow-black/10 transition duration-300 hover:bg-white/[.09] sm:p-8">
       <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-3 sm:gap-5">
         <div className="relative aspect-square overflow-hidden rounded-[22px] bg-white/10 ring-1 ring-white/10">
-          <img src={before} alt={beforeAlt ?? ""} className="h-full w-full object-cover" />
+          <img src={webImage(before)} loading="lazy" decoding="async" alt={beforeAlt ?? ""} className="h-full w-full object-cover" />
         </div>
         <span className="flex h-11 w-11 items-center justify-center rounded-full bg-[#f8c75e] text-[#182443] shadow-lg shadow-[#f8c75e]/25 transition duration-300 group-hover:translate-x-0.5">
           <Icon name="arrow" size={18} />
         </span>
         <div className="relative aspect-square overflow-hidden rounded-[22px] bg-white ring-1 ring-white/10">
-          <img src={after} alt={afterAlt ?? ""} className="h-full w-full object-cover" />
+          <img src={webImage(after)} loading="lazy" decoding="async" alt={afterAlt ?? ""} className="h-full w-full object-cover" />
         </div>
       </div>
       <h3 className="mt-7 text-center text-base font-black">{label}</h3>
