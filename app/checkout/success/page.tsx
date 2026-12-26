@@ -10,6 +10,7 @@ import { SiteFooter, SiteHeader } from "@/components/site";
 import { clearCartItems, removeCartItems } from "@/lib/store";
 import { forgetCheckout, purchasedItemIds } from "@/lib/checkout-tracker";
 import { trackPurchaseOnce } from "@/lib/meta-pixel";
+import { trackPinterestCheckoutOnce } from "@/lib/pinterest";
 import { trackPurchaseConversionOnce } from "@/lib/purchase-conversion";
 import { cleanPurchaseItems, type PurchaseItem } from "@/lib/purchase-items";
 
@@ -65,6 +66,7 @@ export default function CheckoutSuccessPage() {
         dispatch(bought ? removeCartItems(bought) : clearCartItems());
         forgetCheckout();
         trackPurchaseOnce(outcome.orderNumber, outcome.amount, outcome.livePayment === true);
+        trackPinterestCheckoutOnce({ orderNumber: outcome.orderNumber, value: outcome.amount, livePayment: outcome.livePayment === true, items: outcome.items });
         trackPurchaseConversionOnce({ orderNumber: outcome.orderNumber, value: outcome.amount, currency: outcome.currency || "", livePayment: outcome.livePayment === true, items: outcome.items });
       }
       if (!mounted.current) return;

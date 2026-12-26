@@ -5,6 +5,7 @@ import Providers from "./providers";
 import { CookieConsent } from "@/components/cookie-consent";
 import { GoogleTagManager } from "@/components/google-tag-manager";
 import { MetaPixel } from "@/components/meta-pixel";
+import { PinterestTag } from "@/components/pinterest-tag";
 import { PRODUCTION_SITE_URL } from "@/lib/server/site-url";
 
 // The Pixel id is public (it appears in the page anyway) but is read on the server
@@ -15,6 +16,8 @@ const pixelId = /^\d{8,20}$/.test(process.env.META_PIXEL_ID?.trim() || "") ? pro
 const env = (name: string, pattern: RegExp) => { const value = process.env[name]?.trim() || ""; return pattern.test(value) ? value : null; };
 const gtmId = env("GTM_CONTAINER_ID", /^GTM-[A-Z0-9]{4,10}$/);
 const ga4Id = env("GA4_MEASUREMENT_ID", /^G-[A-Z0-9]{6,12}$/);
+// The shop's Pinterest Tag id (public).
+const pinterestTagId = "2613215820486";
 
 export const metadata: Metadata = {
   title: "Celebra Momentos — tarjetas que llegan al corazón",
@@ -32,7 +35,7 @@ export const metadata: Metadata = {
 export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
   return (
     <html lang="es">
-      <body><Providers>{children}<CookieConsent /><Suspense fallback={null}>{pixelId && <MetaPixel pixelId={pixelId} />}{gtmId && <GoogleTagManager containerId={gtmId} measurementId={ga4Id} />}</Suspense></Providers></body>
+      <body><Providers>{children}<CookieConsent /><Suspense fallback={null}>{pixelId && <MetaPixel pixelId={pixelId} />}<PinterestTag tagId={pinterestTagId} />{gtmId && <GoogleTagManager containerId={gtmId} measurementId={ga4Id} />}</Suspense></Providers></body>
     </html>
   );
 }

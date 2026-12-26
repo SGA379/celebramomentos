@@ -1,6 +1,7 @@
 "use client";
 
 import { trackPixel } from "@/lib/meta-pixel";
+import { trackPinterestAddToCart } from "@/lib/pinterest";
 import { useRouter } from "next/navigation";
 import { ChangeEvent, useEffect, useRef, useState } from "react";
 import { useDispatch, useSelector } from "react-redux";
@@ -296,6 +297,7 @@ export default function CustomizePage() {
       }
       // No account needed: a guest's cart is kept in this browser and merged into their account if they sign
       // in later (components/cart-synchronizer.tsx); they can also pay as a guest (app/checkout/page.tsx).
+      if (!editItemId) trackPinterestAddToCart((cardBaseCents + (settings.cardSizePrices[cart.card.size] ?? 0)) / 100);
       if (!editItemId) trackPixel("AddToCart", { content_ids: [selectedProductId || template.id], content_name: cardProduct?.name || template.name, content_type: "product", currency: "EUR", value: (cardBaseCents + (settings.cardSizePrices[cart.card.size] ?? 0)) / 100, contents: [{ id: selectedProductId || template.id, quantity: 1 }] });
       const editing = editItemId ? cart.items.find((item) => item.id === editItemId) : undefined;
       const bundle = pack ? { id: pack.bundle.id, itemId: pack.item.id, instance: pack.instance, name: pack.bundle.name } : editing?.bundle ?? null;
