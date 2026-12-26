@@ -76,15 +76,16 @@ export type CatalogSelection = {
   crop?: ImageCrop | null;
   // New mug customizations keep independent framing for the front and back images.
   mugCrops?: MugCrops | null;
-  // Calendars: how each photo sits in its frame, in the order of `photos` (cover last). Used for the preview and
-  // for the print file (lib/photo-frame.ts); missing for calendars designed before photos could be placed.
+  // Calendars: how each photo sits in its frame, in the order of `photos` (cover last). Phone cases: how the photo
+  // sits in the print area (photoFrames[0]). Used for the preview and for the print file (lib/photo-frame.ts);
+  // missing for products designed before photos could be placed.
   photoFrames?: (PhotoFrame | null)[];
   priceCents: number;
   // Set by the server for fulfilment: the print shop and its SKU for the chosen size.
   provider?: string | null;
   sku?: string | null;
   // Phone cases sold through Printeers: the chosen phone model (a Printeers product) and
-  // how the photo is framed. printMm is filled in by the server from the Printeers API.
+  // the crop of cases designed before photoFrames (used only when there is none). printMm is filled in by the server from the Printeers API.
   printeers?: { productReference: string; crop: ImageCrop; printMm?: { width: number; height: number } | null } | null;
   // The customer was warned that a photo is smaller than recommended and confirmed they want it anyway
   // (product studio); the print order is then sent without waiting for an admin.

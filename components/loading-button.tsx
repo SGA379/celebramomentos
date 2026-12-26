@@ -34,8 +34,12 @@ type Props = Omit<ButtonHTMLAttributes<HTMLButtonElement>, "onClick"> & {
 
 const isPromise = (value: unknown): value is Promise<unknown> => Boolean(value) && typeof (value as { then?: unknown }).then === "function";
 
+// Errors of the browser itself ("Failed to fetch" without a connection, "Unexpected token '<'" when the answer
+// is not JSON, an aborted request) are in English and mean nothing to a customer: they get the fallback text.
+const isBrowserError = (reason: unknown) => reason instanceof TypeError || reason instanceof SyntaxError || (typeof DOMException !== "undefined" && reason instanceof DOMException);
+
 export function messageOf(reason: unknown, fallback = DEFAULT_ACTION_ERROR) {
-  return reason instanceof Error && reason.message && reason.message.length < 240 ? reason.message : fallback;
+  return reason instanceof Error && !isBrowserError(reason) && reason.message && reason.message.length < 240 ? reason.message : fallback;
 }
 
 export function LoadingButton({ loading = false, loadingLabel, onClick, onError, errorMessage = DEFAULT_ACTION_ERROR, spinnerSize = 16, disabled, children, className = "", type = "button", ...rest }: Props) {

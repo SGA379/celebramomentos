@@ -5,6 +5,7 @@ import { useEffect, useRef, useState } from "react";
 import { useDispatch } from "react-redux";
 import { Icon } from "@/components/icons";
 import { BrandLoader } from "@/components/loading";
+import { messageOf } from "@/components/loading-button";
 import { OrderConfirmationDetails, readConfirmedOrder, type ConfirmedOrder } from "@/components/order-confirmation-details";
 import { SiteFooter, SiteHeader } from "@/components/site";
 import { clearCartItems, removeCartItems } from "@/lib/store";
@@ -50,7 +51,11 @@ export default function PayPalReturnPage() {
         }
         setState(body.status as State);
       })
-      .catch((reason) => { setMessage(reason instanceof Error ? reason.message : ""); setState("error"); });
+      .catch((reason) => {
+        // Without an answer the payment may still have gone through: never say here that nothing was charged.
+        setMessage(messageOf(reason, "No hemos recibido respuesta sobre tu pago. Recarga esta página en unos segundos y no vuelvas a pagar hasta comprobarlo."));
+        setState("error");
+      });
   }, [dispatch]);
 
   if (state === "loading") return <><SiteHeader /><main className="flex min-h-[68vh] items-center justify-center bg-[#fffaf5] px-5 py-20"><BrandLoader label="Confirmando tu pago con PayPal…" /></main><SiteFooter /></>;

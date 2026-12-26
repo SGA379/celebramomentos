@@ -23,6 +23,8 @@ const LIMITS = {
   "admin-sign-in": { address: 30, account: 8 },
   "customer-sign-in": { address: 40, account: 10 },
   register: { address: 10 },
+  // Asking for a "new password" email, and trying such a link.
+  "password-reset": { address: 10, account: 3 },
   contact: { address: 8 },
   // A calendar holds 13 photos: room for many products, not for filling the image storage.
   "guest-upload": { address: 200 },

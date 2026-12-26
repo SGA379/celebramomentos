@@ -5,6 +5,7 @@ import { useSelector } from "react-redux";
 import { resolveFrame, templates, type CardSize } from "@/lib/data";
 import { defaultEmojiPosition, emojiToneFilters, type EmojiElement, type EmojiPosition, type EmojiTone } from "@/lib/emojis";
 import type { RootState, TextAlign, TextPosition } from "@/lib/store";
+import { webImage } from "@/lib/web-image";
 import { MagazineFront } from "./magazine-card";
 
 type CardPreviewProps = {
@@ -44,7 +45,7 @@ type CardPreviewProps = {
 };
 
 const clampPosition = (value: number) => Math.min(94, Math.max(6, value));
-const samplePhotos = ["/images/graduation-celebration.png", "/images/sticker-family.jpg", "/images/sticker-baby.jpg", "/images/sticker-lifestyle-dog.jpg", "/images/sticker-lifestyle-sports.jpg"];
+const samplePhotos = [webImage("/images/graduation-celebration.png"), "/images/sticker-family.jpg", "/images/sticker-baby.jpg", "/images/sticker-lifestyle-dog.jpg", "/images/sticker-lifestyle-sports.jpg"];
 
 // Each frame asset already contains the complete outside edge of the product.
 // Artwork is placed in the asset's opening so no second card/panel is rendered

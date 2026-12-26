@@ -5,6 +5,7 @@ import Providers from "./providers";
 import { CookieConsent } from "@/components/cookie-consent";
 import { GoogleTagManager } from "@/components/google-tag-manager";
 import { MetaPixel } from "@/components/meta-pixel";
+import { PRODUCTION_SITE_URL } from "@/lib/server/site-url";
 
 // The Pixel id is public (it appears in the page anyway) but is read on the server
 // so it is configured with the other environment variables.
@@ -18,6 +19,14 @@ const ga4Id = env("GA4_MEASUREMENT_ID", /^G-[A-Z0-9]{6,12}$/);
 export const metadata: Metadata = {
   title: "Celebra Momentos — tarjetas que llegan al corazón",
   description: "Diseña y envía tarjetas personalizadas a España y Portugal.",
+  // Every page inherits what follows (none of them sets its own).
+  // Pinterest: proves the shop owns this domain. Keep it: Pinterest checks it again from time to time.
+  other: { "p:domain_verify": "e6fd375e4574317dcf1a8e48148d2b4" },
+  // The picture and texts shown when a page is shared (WhatsApp, Pinterest, Facebook…). The title and the
+  // description are each page's own: Next.js fills them in from the page's metadata.
+  // (No metadataBase: it would rewrite the canonical address of the home page without its final "/".)
+  openGraph: { type: "website", siteName: "Celebra Momentos", locale: "es_ES", images: [{ url: `${PRODUCTION_SITE_URL}/images/share.jpg`, width: 1200, height: 630, alt: "Regalos personalizados con fotos de Celebra Momentos: marco, calendario, tarjeta, funda de móvil e imanes" }] },
+  twitter: { card: "summary_large_image" },
 };
 
 export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {

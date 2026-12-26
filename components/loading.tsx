@@ -8,7 +8,7 @@ export function BrandLoader({ label = "Cargando…", className = "", compact = f
       <span className={`relative flex items-center justify-center rounded-full bg-white shadow-[0_10px_30px_rgba(24,36,67,.08)] ${compact ? "h-16 w-16" : "h-24 w-24"}`}>
         <span className="absolute inset-0 animate-ping rounded-full bg-[#ee5264]/10 [animation-duration:1.8s]" aria-hidden="true" />
         {/* eslint-disable-next-line @next/next/no-img-element */}
-        <img src="/images/logo.png" alt="" aria-hidden="true" className={`relative animate-pulse object-contain ${compact ? "h-11 w-11" : "h-16 w-16"}`} />
+        <img src="/images/logo-256.png" alt="" aria-hidden="true" className={`relative animate-pulse object-contain ${compact ? "h-11 w-11" : "h-16 w-16"}`} />
       </span>
       <span className="text-xs font-black text-[#737b90]">{label}</span>
     </div>
@@ -20,7 +20,7 @@ export function SkeletonProductCard() {
     <div aria-hidden="true" className="overflow-hidden rounded-[22px] border border-[#eadbd3] bg-white shadow-sm">
       <div className="relative flex aspect-[4/3] items-center justify-center bg-[#f8efe8]">
         {/* eslint-disable-next-line @next/next/no-img-element */}
-        <img src="/images/logo.png" alt="" className="h-12 w-12 animate-pulse object-contain opacity-40" />
+        <img src="/images/logo-256.png" alt="" className="h-12 w-12 animate-pulse object-contain opacity-40" />
       </div>
       <div className="space-y-3 p-5">
         <div className="flex justify-between gap-3"><span className="h-5 w-2/3 animate-pulse rounded-full bg-[#f1e6df]" /><span className="h-5 w-14 animate-pulse rounded-full bg-[#f8dcd9]" /></div>

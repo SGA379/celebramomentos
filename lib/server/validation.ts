@@ -25,6 +25,8 @@ export const customerLoginSchema = z.object({
   email: z.string().email().max(160),
   password: z.string().min(6).max(200),
 });
+export const passwordResetRequestSchema = z.object({ email: z.string().trim().email().max(160) });
+export const passwordResetSchema = z.object({ token: z.string().min(20).max(2000), password: z.string().min(6).max(200) });
 export const customerProfileSchema = z.object({
   name: z.string().trim().min(2).max(120).optional(),
   email: z.string().email().max(160).optional(),
@@ -77,7 +79,7 @@ export const cartLineSchema = z.object({
         front: z.object({ zoom: z.number().min(1).max(4), x: z.number().min(0).max(1), y: z.number().min(0).max(1) }),
         back: z.object({ zoom: z.number().min(1).max(4), x: z.number().min(0).max(1), y: z.number().min(0).max(1) }),
       }).nullable().optional(),
-      // Calendars: position and zoom of each photo, in the order of `photos` (lib/photo-frame.ts).
+      // Calendars and phone cases: position and zoom of each photo, in the order of `photos` (lib/photo-frame.ts).
       photoFrames: z.array(photoFrameSchema.nullable()).max(MAX_SELECTION_PHOTOS).optional(),
       priceCents: z.number().int().nonnegative(),
       // Phone cases: the Printeers phone model and photo framing (checked again on the server).

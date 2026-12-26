@@ -2,8 +2,9 @@
 // needs and stored as its own file, separate from the customer's original upload.
 // Server only.
 import { createHash } from "crypto";
-import { blurredBackgroundUrl, normalizePlacement, placePhoto, type PhotoPlacement } from "@/lib/photo-frame";
+import { blurredBackgroundUrl, normalizePlacement, placePhoto, visiblePixels, type PhotoPlacement } from "@/lib/photo-frame";
 import { cloudinaryObjectKey, uploadFileToCloudinary, uploadRemoteImageToCloudinary } from "@/lib/server/cloudinary";
+import { storedImageSize } from "@/lib/server/image-size";
 import { prisma } from "@/lib/server/prisma";
 import { CALENDAR_COVER_INDEX } from "@/lib/products";
 import { compositeFileUrl, isCloudinaryUrl, printFileUrl, type PrintSpec } from "./artwork";
@@ -20,7 +21,10 @@ const fileTag = (content: string | Uint8Array) => createHash("sha256").update(co
 // Renders one print file from the customer's photo (crop / fit with Cloudinary) and
 // saves it under a name per order item, unit, area and design.
 export async function renderPrintFile(input: { orderId: string; itemId: string; unit: number; area: string; sourceUrl: string; sourceUrl2?: string; sourceSize?: { width: number; height: number } | null; sourceSize2?: { width: number; height: number } | null; composedUrl?: string | null; spec: Extract<PrintSpec, { kind: "photo" | "mug" }> }): Promise<StoredFile> {
-  const source = input.composedUrl || (input.spec.kind === "photo" ? printFileUrl(input.sourceUrl, input.spec, input.sourceSize) : null);
+  // The customer's framing can only be repeated on a photo of known size; an upload recorded without one is measured.
+  const measure = input.spec.kind === "photo" && (input.spec.placement || input.spec.crop) && !(input.sourceSize?.width && input.sourceSize.height);
+  const sourceSize = measure ? await storedImageSize(input.sourceUrl) : input.sourceSize;
+  const source = input.composedUrl || (input.spec.kind === "photo" ? printFileUrl(input.sourceUrl, input.spec, sourceSize) : null);
   if (!source) throw new Error("A mug print file could not be composed");
   const name = `${input.itemId}-${input.unit + 1}-${input.area}-${fileTag(source)}`;
   const uploaded = await uploadRemoteImageToCloudinary({ url: source, folder: `celebramomentos/print_file/${input.orderId}`, publicId: name });
@@ -122,10 +126,7 @@ export function placeCalendarPhoto(photo: Size, box: Box, placement: Partial<Pho
   const placed = placePhoto(photo, box, placement);
   const at: Box = { x: box.x + placed.visible.x, y: box.y + placed.visible.y, width: placed.visible.width, height: placed.visible.height };
   const background = !placed.fillsFrame && normalizePlacement(placement).background === "blur";
-  if (placed.wholePhoto) return { at, crop: null, box, background };
-  const x = Math.min(photo.width - 1, Math.max(0, Math.round(placed.source.x)));
-  const y = Math.min(photo.height - 1, Math.max(0, Math.round(placed.source.y)));
-  return { at, crop: { x, y, width: Math.max(1, Math.min(photo.width - x, Math.round(placed.source.width))), height: Math.max(1, Math.min(photo.height - y, Math.round(placed.source.height))) }, box, background };
+  return { at, crop: visiblePixels(photo, placed), box, background };
 }
 
 // The blurred background of a photo box: the same Cloudinary address the studio shows (lib/photo-frame.ts), for
@@ -142,16 +143,6 @@ export function calendarPhotoUrl(url: string, place: ReturnType<typeof placeCale
   if (!source) throw new Error("A calendar photo is not an upload from this shop");
   const crop = place.crop ? `c_crop,g_north_west,x_${place.crop.x},y_${place.crop.y},w_${place.crop.width},h_${place.crop.height}/` : "";
   return `${source[1]}${crop}c_scale,w_${Math.max(1, width)},h_${Math.max(1, height)},b_white,q_${profile.quality},f_jpg,cs_srgb/${source[2]}`;
-}
-
-// The photo's size as it is shown (after the rotation a phone stores with it), for uploads recorded without one.
-async function photoSize(url: string): Promise<Size> {
-  const response = await fetch(url.replace("/image/upload/", "/image/upload/fl_getinfo/"), { cache: "no-store", signal: AbortSignal.timeout(20_000) }).catch(() => null);
-  const info = response?.ok ? ((await response.json().catch(() => null)) as { input?: Partial<Size> } | null)?.input : null;
-  const width = Number(info?.width);
-  const height = Number(info?.height);
-  if (!(width > 0) || !(height > 0)) throw new Error("The size of a calendar photo could not be read");
-  return { width, height };
 }
 
 // The visible part of a photo at its print size, made by Cloudinary. A large transformation can answer 420 / 5xx or time out the first time
@@ -198,7 +189,7 @@ export async function buildCalendarFile(input: Omit<CalendarFileInput, "orderId"
   const sizes = new Map<string, Size>();
   await Promise.all(Array.from(new Set([...usable, cover].filter((url): url is string => Boolean(url)))).map(async (url) => {
     const known = input.sizes?.[url];
-    sizes.set(url, known && known.width > 0 && known.height > 0 ? known : await photoSize(url));
+    sizes.set(url, known && known.width > 0 && known.height > 0 ? known : await storedImageSize(url));
   }));
   const monthPlaces = usable.map((url, month) => (url ? placeCalendarPhoto(sizes.get(url)!, layout.month, input.placements?.[month]) : null));
   // A month photo standing in for the cover is shown whole: its own placement is for another frame.

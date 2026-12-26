@@ -1,6 +1,7 @@
 // Print files: what each shop needs and how a customer photo becomes one. Pure
 // functions (no I/O) so they can be unit tested.
 import { cropRect, type ImageCrop } from "@/lib/crop";
+import { blurTransform, normalizePlacement, placePhoto, visiblePixels, type PhotoPlacement } from "@/lib/photo-frame";
 import { HARD_ENLARGEMENT, MAX_ENLARGEMENT, POSTER_DPI, SOFT_ENLARGEMENT } from "@/lib/print-quality";
 import type { PodIssue } from "./types";
 
@@ -13,8 +14,10 @@ export type PhotoFit = "fill" | "pad" | "aspect" | "original";
 
 export type PrintSpec =
   // crop: how the customer framed the photo in the editor (fit "fill" only).
+  // placement: where the customer put the photo in the print area, whole or cut, with what is behind it (fit "fill"
+  // only; phone cases). It replaces crop.
   // repeat: place the same complete framed artwork on both halves of a wrap (mugs).
-  | { area: string; kind: "photo"; photoIndex: number; fit: PhotoFit; width: number; height: number; format: "jpg" | "png"; minDpiSize?: { widthMm: number; heightMm: number }; crop?: ImageCrop | null; repeat?: boolean }
+  | { area: string; kind: "photo"; photoIndex: number; fit: PhotoFit; width: number; height: number; format: "jpg" | "png"; minDpiSize?: { widthMm: number; heightMm: number }; crop?: ImageCrop | null; placement?: PhotoPlacement | null; repeat?: boolean }
   // A Printful mug wrap composed from independent front and back uploads.
   | { area: string; kind: "mug"; photoIndex: number; backPhotoIndex: number; width: number; height: number; format: "jpg"; crop: ImageCrop; backCrop: ImageCrop }
   // A strip of the customer's card pages side by side (greeting cards): the pages rendered at
@@ -34,6 +37,14 @@ export function isCloudinaryUrl(url: string) {
   return CLOUDINARY_UPLOAD.test(url);
 }
 
+type Size = { width: number; height: number };
+const cropStep = (rect: { left: number; top: number; width: number; height: number }) => `c_crop,g_north_west,x_${Math.round(rect.left)},y_${Math.round(rect.top)},w_${Math.max(1, Math.round(rect.width))},h_${Math.max(1, Math.round(rect.height))}`;
+
+// A second picture laid over the first: `steps` make it, `at` is where it goes. Every step is its own URL component:
+// two resizes in one component (c_crop,…,w_,h_,c_scale,w_,h_) are read as the last one only, which printed the back
+// photo of mugs uncropped and stretched (found and checked against Cloudinary on 26 December 2026).
+const layerOver = (publicId: string, steps: string[], at: string) => [`l_${publicId.replace(/\//g, ":")}`, ...steps, `fl_layer_apply,${at}`].join("/");
+
 // Builds the print file URL with a Cloudinary transformation. q_100 keeps full
 // quality; nothing is applied to files that are not stored in Cloudinary.
 // A "fill" spec with the customer's crop (and the photo's size) cuts exactly the framed part
@@ -41,13 +52,14 @@ export function isCloudinaryUrl(url: string) {
 export function printFileUrl(sourceUrl: string, spec: Extract<PrintSpec, { kind: "photo" }>, sourceSize?: { width: number; height: number } | null) {
   const match = sourceUrl.match(CLOUDINARY_UPLOAD);
   if (!match || spec.fit === "original") return sourceUrl;
+  if (spec.fit === "fill" && spec.placement && sourceSize?.width && sourceSize.height) return placedFileUrl(sourceUrl, spec, sourceSize, spec.placement) ?? sourceUrl;
   if (spec.fit === "fill" && spec.repeat && spec.crop && sourceSize?.width && sourceSize.height) {
     const id = cloudinaryPublicId(sourceUrl);
     if (id) {
       const halfWidth = Math.floor(spec.width / 2);
       const rect = cropRect(sourceSize, halfWidth / spec.height, spec.crop);
-      const crop = `c_crop,x_${Math.round(rect.left)},y_${Math.round(rect.top)},w_${Math.max(1, Math.round(rect.width))},h_${Math.max(1, Math.round(rect.height))}`;
-      const layer = `l_${id.replace(/\//g, ":")},${crop},c_scale,w_${halfWidth},h_${spec.height}/fl_layer_apply,g_east`;
+      const crop = cropStep(rect);
+      const layer = layerOver(id, [crop, `c_scale,w_${halfWidth},h_${spec.height}`], "g_east");
       return `${match[1]}${crop}/c_scale,w_${halfWidth},h_${spec.height}/c_pad,g_west,b_white,w_${spec.width},h_${spec.height}/${layer}/q_100,f_${spec.format}/${match[2]}`;
     }
   }
@@ -62,20 +74,38 @@ export function printFileUrl(sourceUrl: string, spec: Extract<PrintSpec, { kind:
   return `${match[1]}${transformation},q_100,f_${spec.format}/${match[2]}`;
 }
 
+// The print file of a photo the customer placed in the print area (phone cases), exactly as the studio draws it
+// (lib/photo-frame.ts placePhoto): the visible part of the photo at its place, never stretched. Where the photo does
+// not reach there is the same blurred copy of it the studio shows, or white. Null when it is not a Cloudinary upload.
+export function placedFileUrl(sourceUrl: string, spec: { width: number; height: number; format: "jpg" | "png" }, photo: Size, placement: Partial<PhotoPlacement>) {
+  const match = sourceUrl.match(CLOUDINARY_UPLOAD);
+  const id = cloudinaryPublicId(sourceUrl);
+  if (!match || !id) return null;
+  const placed = placePhoto(photo, spec, placement);
+  const cut = visiblePixels(photo, placed);
+  const crop = cut ? [cropStep({ left: cut.x, top: cut.y, width: cut.width, height: cut.height })] : [];
+  const end = `q_100,f_${spec.format}/${match[2]}`;
+  if (placed.fillsFrame) return `${match[1]}${[...crop, `c_scale,w_${spec.width},h_${spec.height}`].join("/")}/${end}`;
+  // Edges rounded one by one, so the photo never sticks out of the file or leaves a line at its edge.
+  const { x, y, width, height } = placed.visible;
+  const left = Math.round(x), top = Math.round(y);
+  const at = { width: Math.max(1, Math.round(x + width) - left), height: Math.max(1, Math.round(y + height) - top) };
+  const behind = normalizePlacement(placement).background === "blur" ? `${blurTransform(spec)}/c_scale,w_${spec.width},h_${spec.height}` : `c_fill,w_${spec.width},h_${spec.height}/e_colorize:100,co_white`;
+  // c_pad with a white background: a transparent PNG is printed on white, as the studio shows it.
+  const layer = layerOver(id, [...crop, `c_scale,w_${at.width},h_${at.height}`, `c_pad,w_${at.width},h_${at.height},b_white`], `g_north_west,x_${left},y_${top}`);
+  return `${match[1]}${behind}/${layer}/${end}`;
+}
+
 export function mugFileUrl(frontUrl: string, backUrl: string, spec: Extract<PrintSpec, { kind: "mug" }>, frontSize?: { width: number; height: number } | null, backSize?: { width: number; height: number } | null) {
   const front = frontUrl.match(CLOUDINARY_UPLOAD);
   const back = backUrl.match(CLOUDINARY_UPLOAD);
   if (!front || !back || front[1] !== back[1] || !frontSize?.width || !frontSize.height || !backSize?.width || !backSize.height) return null;
   const halfWidth = Math.floor(spec.width / 2);
-  const cropTransform = (url: string, size: { width: number; height: number }, crop: ImageCrop) => {
-    const rect = cropRect(size, halfWidth / spec.height, crop);
-    return `c_crop,x_${Math.round(rect.left)},y_${Math.round(rect.top)},w_${Math.max(1, Math.round(rect.width))},h_${Math.max(1, Math.round(rect.height))}`;
-  };
-  const frontCrop = cropTransform(frontUrl, frontSize, spec.crop);
-  const backCrop = cropTransform(backUrl, backSize, spec.backCrop);
+  const frontCrop = cropStep(cropRect(frontSize, halfWidth / spec.height, spec.crop));
+  const backCrop = cropStep(cropRect(backSize, halfWidth / spec.height, spec.backCrop));
   const backId = cloudinaryPublicId(backUrl);
   if (!backId) return null;
-  const layer = `l_${backId.replace(/\//g, ":")},${backCrop},c_scale,w_${spec.width - halfWidth},h_${spec.height}/fl_layer_apply,g_east`;
+  const layer = layerOver(backId, [backCrop, `c_scale,w_${spec.width - halfWidth},h_${spec.height}`], "g_east");
   return `${front[1]}${frontCrop}/c_scale,w_${halfWidth},h_${spec.height}/c_pad,g_west,b_white,w_${spec.width},h_${spec.height}/${layer}/q_100,f_${spec.format}/${front[2]}`;
 }
 
@@ -139,8 +169,9 @@ export function checkPhotoResolution(spec: Extract<PrintSpec, { kind: "photo" }>
   }
   // fill crops to cover, pad fits inside: the upscale factor needed to reach the print size.
   // A zoomed-in crop uses fewer of the photo's pixels, so it is measured on the crop itself.
+  // A placed photo is measured at the size it is placed at.
   const framed = spec.fit === "fill" && spec.crop ? cropRect(source, spec.width / spec.height, spec.crop) : null;
-  const scale = framed ? spec.width / framed.width : spec.fit === "fill" ? Math.max(spec.width / source.width, spec.height / source.height) : Math.min(spec.width / source.width, spec.height / source.height);
+  const scale = spec.fit === "fill" && spec.placement ? placePhoto(source, spec, spec.placement).scale : framed ? spec.width / framed.width : spec.fit === "fill" ? Math.max(spec.width / source.width, spec.height / source.height) : Math.min(spec.width / source.width, spec.height / source.height);
   if (scale <= SOFT_ENLARGEMENT) return null;
   return { code: "low_resolution", severity: "info", message: `Photo is ${source.width} × ${source.height} px; the print file is ${spec.width} × ${spec.height} px (enlarged ${scale.toFixed(1)}×)${qualityNote(scale, accepted)}` };
 }

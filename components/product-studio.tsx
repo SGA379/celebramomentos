@@ -9,6 +9,7 @@ import { LoadingButton, holdWhileNavigating } from "@/components/loading-button"
 import { PageIntro, SiteFooter, SiteHeader } from "@/components/site";
 import { MAGNET_SAMPLE_PHOTOS } from "@/lib/data";
 import { captureStudioPreview } from "@/lib/capture-preview";
+import { caseWindow, drawCasePreview } from "@/lib/case-preview";
 import { PackBanner } from "@/components/pack-banner";
 import { bundleVariantFromUrl, useBundleMode } from "@/lib/bundle-mode";
 import { trackPixel } from "@/lib/meta-pixel";
@@ -19,7 +20,8 @@ import { CALENDAR_COVER_INDEX, CALENDAR_PHOTOS, MAX_PRODUCT_PHOTOS, MAX_SELECTIO
 import { MAX_UPLOAD_MB, UPLOAD_ACCEPT, UPLOAD_FORMATS, photoGuide, prepareUpload, type PhotoGuide } from "@/lib/image-guide";
 import { RootState, defaultCardCustomization, saveCartItem, type CatalogSelection, type ProductSelection } from "@/lib/store";
 import { CalendarPhotoControls, CalendarPhotoFrame } from "@/components/calendar-photo-frame";
-import { DEFAULT_PLACEMENT, normalizePlacement, placePhoto, viewZoom, type PhotoPlacement } from "@/lib/photo-frame";
+import { DEFAULT_PLACEMENT, normalizePlacement, placementFromCrop, placePhoto, startingPlacement, viewZoom, type PhotoPlacement } from "@/lib/photo-frame";
+import { webImage } from "@/lib/web-image";
 import { PosterHanger, hangerColorFrom, orientationFrom } from "@/components/poster-hanger";
 import { PublishedProducts, catalogImage, catalogImageAlt, useCatalogProducts } from "@/components/published-products";
 
@@ -73,7 +75,7 @@ function usePhotoSizes(photos: (string | null)[]) {
 // The worst photo for its print file: "too_small" (cannot be ordered) or "low" (can be ordered once the
 // customer confirms they accept a less sharp print), with the size that prints sharp; null when every
 // photo is good enough or its size is not known yet.
-// placementAt: calendars, where each photo has its own frame (in print pixels) and its own placement in it.
+// placementAt: calendars and phone cases, where a photo has a frame (in print pixels) and its placement in it.
 type PlacedSlot = { frame: { width: number; height: number }; placement: PhotoPlacement };
 function photoCheck(photos: (string | null)[], sizes: Record<string, { width: number; height: number }>, printFile: (PrintFile & { fit?: "cover" | "contain" }) | null, zoom = 1, placementAt?: (index: number) => PlacedSlot): { level: Extract<PhotoQuality, "low" | "too_small">; index: number; size: { width: number; height: number }; minimum: { width: number; height: number } } | null {
   if (!printFile && !placementAt) return null;
@@ -150,14 +152,15 @@ function useStudioCart(kind: StudioProductKind) {
   const editingItem = editId ? items.find((item) => item.id === editId && item.product?.productKind === kind) : undefined;
 
   const addLock = useRef(false);
-  const addToCart = async (product: ProductSelection) => {
+  // draw: a studio that draws the picture of its design itself (phone cases); the page is captured otherwise.
+  const addToCart = async (product: ProductSelection, draw?: () => Promise<string | null>) => {
     // A ref, not state: a second click in the same moment must not start a second add.
     if (addLock.current) return;
     addLock.current = true;
     setAdding(true);
     try {
       // The studio's own picture of the finished design, kept with the item for the cart and order pages.
-      const preview = await captureStudioPreview();
+      const preview = (await draw?.()) ?? await captureStudioPreview();
       // A pack's product keeps its pack and the quantity the pack defines; editing keeps the pack it was in.
       const bundle = pack ? { id: pack.bundle.id, itemId: pack.item.id, instance: pack.instance, name: pack.bundle.name } : editingItem?.bundle ?? null;
       const draft = { id: editingItem?.id, quantity: pack ? pack.item.quantity : editingItem?.quantity, bundle, product: { ...product, preview }, card: { ...defaultCardCustomization(), delivery } };
@@ -363,7 +366,7 @@ function CatalogControls({ studio, es, sizeLabel, variantName, hideOption }: { s
 type StudioAction = { label: string; busy: boolean; disabled?: boolean; hint?: string; onClick: (more?: Partial<CatalogSelection>) => unknown; photos: (string | null)[]; printFile: PrintFile | null; placementAt?: (index: number) => PlacedSlot; zoom?: number; options: Record<string, string> };
 
 // Add-to-cart action for the selected product.
-function catalogAction(studio: StudioCatalog, cart: ReturnType<typeof useStudioCart>, es: boolean, photos: (string | null)[], studioOptions: Record<string, string>, extra: { selection?: Partial<CatalogSelection>; hint?: string; printFile?: PrintFile | null; placementAt?: (index: number) => PlacedSlot; zoom?: number } = {}): StudioAction | undefined {
+function catalogAction(studio: StudioCatalog, cart: ReturnType<typeof useStudioCart>, es: boolean, photos: (string | null)[], studioOptions: Record<string, string>, extra: { selection?: Partial<CatalogSelection>; hint?: string; printFile?: PrintFile | null; placementAt?: (index: number) => PlacedSlot; zoom?: number; draw?: () => Promise<string | null> } = {}): StudioAction | undefined {
   if (!studio.selected) return undefined;
   // Only the required slots count (a calendar's optional cover, photos[12], is not one of its 12 months).
   const missingPhotos = Math.max(0, studio.photoCount - photos.slice(0, studio.photoCount).filter(Boolean).length);
@@ -378,7 +381,7 @@ function catalogAction(studio: StudioCatalog, cart: ReturnType<typeof useStudioC
     disabled: !studio.ready || studio.priceCents === null || Boolean(hint),
     hint,
     // `more`: what StudioShell adds (the customer's photo-quality confirmation).
-    onClick: (more = {}) => { const selection = studio.toSelection(photos, studioOptions, { ...extra.selection, ...more }); return selection ? cart.addToCart(selection) : undefined; },
+    onClick: (more = {}) => { const selection = studio.toSelection(photos, studioOptions, { ...extra.selection, ...more }); return selection ? cart.addToCart(selection, extra.draw) : undefined; },
     // Checked in StudioShell: a photo too small for its print file cannot be ordered, and a small one
     // only after the customer confirms.
     photos,
@@ -834,30 +837,37 @@ function CroppedPhoto({ src, aspect, crop, onCrop, alt, className = "", dimmed =
 // Mockup from the Printeers product layers: base image, the photo seen through the print
 // mask at the mask's place, then the top layer (camera cut-out, edges). Calls onFail when
 // the layers cannot be used, so the studio falls back to its drawn phone.
-function PrinteersCasePreview({ productId, model, photo, crop, onCrop, alt, onFail }: { productId: string; model: PhoneModelDetail; photo: string; crop: ImageCrop; onCrop: (crop: ImageCrop) => void; alt: string; onFail: () => void }) {
+// frame: the print area in print pixels; the photo sits in it exactly as in the print file.
+const caseLayer = (productId: string, reference: string, layer: string) => `/api/phone-cases/layer?productId=${encodeURIComponent(productId)}&model=${encodeURIComponent(reference)}&layer=${layer}`;
+type CasePhoto = { src: string; photo: { width: number; height: number } | null; frame: { width: number; height: number }; placement: PhotoPlacement; onChange: (placement: PhotoPlacement) => void; alt: string; help: string };
+
+function PrinteersCasePreview({ productId, model, onFail, ...photo }: CasePhoto & { productId: string; model: PhoneModelDetail; onFail: () => void }) {
   const layers = model.layers!;
-  const base = layers.bottom ? "bottom" : "mockup";
-  const src = (layer: string) => `/api/phone-cases/layer?productId=${encodeURIComponent(productId)}&model=${encodeURIComponent(model.reference)}&layer=${layer}`;
+  const src = (layer: string) => caseLayer(productId, model.reference, layer);
   const [canvas, setCanvas] = useState<{ width: number; height: number } | null>(null);
   const percent = (value: number, total: number) => `${(value / total) * 100}%`;
   const mask = layers.mask ? `url("${src("mask")}")` : undefined;
-  return <div className="relative w-full max-w-[290px]">
-    {/* eslint-disable-next-line @next/next/no-img-element */}
-    <img src={src(base)} alt="" aria-hidden="true" className="block w-full select-none" draggable={false} onLoad={(event) => setCanvas({ width: event.currentTarget.naturalWidth, height: event.currentTarget.naturalHeight })} onError={onFail} />
-    {/* Printeers API v1: the mask is a full-canvas image (same size as the other layers) and the print
-        area sits at the offset inside it, so the mask goes on a full-canvas box that holds the photo. */}
-    {canvas && layers.maskCanvas && <div className="absolute inset-0" style={{ WebkitMaskImage: mask, maskImage: mask, WebkitMaskSize: "100% 100%", maskSize: "100% 100%" }}>
-      <div className="absolute" style={{ left: percent(layers.maskOffsetXPx, canvas.width), top: percent(layers.maskOffsetYPx, canvas.height), width: percent(layers.maskWidthPx, canvas.width), height: percent(layers.maskHeightPx, canvas.height) }}>
-        <CroppedPhoto src={photo} aspect={model.printMm!.width / model.printMm!.height} crop={crop} onCrop={onCrop} alt={alt} className="h-full w-full" />
-      </div>
-    </div>}
-    {canvas && !layers.maskCanvas && <div className="absolute" style={{ left: percent(layers.maskOffsetXPx, canvas.width), top: percent(layers.maskOffsetYPx, canvas.height), width: percent(layers.maskWidthPx, canvas.width), height: percent(layers.maskHeightPx, canvas.height), WebkitMaskImage: mask, maskImage: mask, WebkitMaskSize: "100% 100%", maskSize: "100% 100%" }}>
-      <CroppedPhoto src={photo} aspect={model.printMm!.width / model.printMm!.height} crop={crop} onCrop={onCrop} alt={alt} className="h-full w-full" />
-    </div>}
-    {/* eslint-disable-next-line @next/next/no-img-element */}
-    {canvas && layers.top && <img src={src("top")} alt="" aria-hidden="true" className="pointer-events-none absolute inset-0 h-full w-full select-none" draggable={false} onError={onFail} />}
+  // Only the case itself is shown, as large as fits, without the empty space around it on the mockup.
+  const view = canvas ? caseWindow(layers, canvas) : null;
+  const photoBox = <CalendarPhotoFrame product="case" {...photo} />;
+  return <div className={`relative w-full overflow-hidden rounded-[18px] bg-white ${(view ? view.width / view.height : photo.frame.width / photo.frame.height) < 0.8 ? "max-w-[272px]" : "max-w-[430px]"}`} style={{ aspectRatio: view ? `${view.width} / ${view.height}` : `${photo.frame.width} / ${photo.frame.height}` }}>
+    <div className="absolute" style={canvas && view ? { width: percent(canvas.width, view.width), height: percent(canvas.height, view.height), left: percent(-view.x, view.width), top: percent(-view.y, view.height) } : { inset: 0, opacity: 0 }}>
+      {/* eslint-disable-next-line @next/next/no-img-element */}
+      <img src={src(layers.bottom ? "bottom" : "mockup")} alt="" aria-hidden="true" className="block h-full w-full max-w-none select-none" draggable={false} onLoad={(event) => setCanvas({ width: event.currentTarget.naturalWidth, height: event.currentTarget.naturalHeight })} onError={onFail} />
+      {/* Printeers API v1: the mask is a full-canvas image (same size as the other layers) and the print
+          area sits at the offset inside it, so the mask goes on a full-canvas box that holds the photo. */}
+      {canvas && layers.maskCanvas && <div className="absolute inset-0" style={{ WebkitMaskImage: mask, maskImage: mask, WebkitMaskSize: "100% 100%", maskSize: "100% 100%" }}>
+        <div className="absolute" style={{ left: percent(layers.maskOffsetXPx, canvas.width), top: percent(layers.maskOffsetYPx, canvas.height), width: percent(layers.maskWidthPx, canvas.width), height: percent(layers.maskHeightPx, canvas.height) }}>{photoBox}</div>
+      </div>}
+      {canvas && !layers.maskCanvas && <div className="absolute" style={{ left: percent(layers.maskOffsetXPx, canvas.width), top: percent(layers.maskOffsetYPx, canvas.height), width: percent(layers.maskWidthPx, canvas.width), height: percent(layers.maskHeightPx, canvas.height), WebkitMaskImage: mask, maskImage: mask, WebkitMaskSize: "100% 100%", maskSize: "100% 100%" }}>{photoBox}</div>}
+      {/* eslint-disable-next-line @next/next/no-img-element */}
+      {canvas && layers.top && <img src={src("top")} alt="" aria-hidden="true" className="pointer-events-none absolute inset-0 h-full w-full max-w-none select-none" draggable={false} onError={onFail} />}
+    </div>
   </div>;
 }
+
+// The print area drawn before a phone model is chosen: a usual phone, only to show the photo in.
+const USUAL_CASE = { width: mmToPx(70), height: mmToPx(147) };
 
 export function PhoneCaseStudio() {
   const es = useSelector((state: RootState) => state.language.language) === "es";
@@ -865,7 +875,9 @@ export function PhoneCaseStudio() {
   const cart = useStudioCart("PHONE_CASE");
   const [photo, setPhoto] = useState<string | null>(null);
   const [modelRef, setModelRef] = useState("");
-  const [crop, setCrop] = useState<ImageCrop>(DEFAULT_CROP);
+  // Where the customer put the photo; null until they move it, zoom it or choose how it fits: it then has the
+  // placement that suits its shape and the model's print area (startingPlacement).
+  const [placed, setPlaced] = useState<PhotoPlacement | null>(null);
   const [reload, setReload] = useState(0);
   const [layersFailed, setLayersFailed] = useState(false);
   const productId = studio.selected?.id || null;
@@ -874,13 +886,14 @@ export function PhoneCaseStudio() {
     setPhoto(selection.photos[0] || null);
     restoring.current = selection.printeers?.productReference || null;
     setModelRef(selection.printeers?.productReference || "");
-    setCrop(selection.printeers?.crop ? normalizeCrop(selection.printeers.crop) : DEFAULT_CROP);
+    // Cases designed before the photo could be shown whole have a crop: shown and printed as they were.
+    setPlaced(selection.photoFrames?.[0] ? normalizePlacement(selection.photoFrames[0]) : selection.printeers?.crop ? placementFromCrop(selection.printeers.crop) : null);
   }, []));
   // Another case type has other models: start again unless a cart line is being restored.
   const lastProduct = useRef<string | null>(null);
   useEffect(() => {
     if (!productId || lastProduct.current === productId) return;
-    if (lastProduct.current !== null && !restoring.current) { setModelRef(""); setCrop(DEFAULT_CROP); }
+    if (lastProduct.current !== null && !restoring.current) { setModelRef(""); setPlaced(null); }
     lastProduct.current = productId;
     restoring.current = null;
   }, [productId]);
@@ -892,7 +905,7 @@ export function PhoneCaseStudio() {
   const modelOption = studio.selected?.options.find((option) => MODEL_OPTION.test(option.name) || MODEL_OPTION.test(option.key)) || null;
   const chooseModel = (reference: string) => {
     setModelRef(reference);
-    setCrop(DEFAULT_CROP);
+    setPlaced(null);
     const name = catalog.models.find((item) => item.reference === reference)?.name || "";
     // The model is also kept as the product's "Modelo" option, which shows it in the cart.
     if (modelOption) studio.setOption(modelOption.key, name);
@@ -904,8 +917,12 @@ export function PhoneCaseStudio() {
   const style = /clear|transparent/i.test(caseType) ? "clear" : /tough|rígida|rigida|resistente|hard/i.test(caseType) ? "tough" : "snap";
   const magsafe = /magsafe/i.test(caseType);
   const shape = phoneShape(modelName);
-  const aspect = detail?.printMm ? detail.printMm.width / detail.printMm.height : null;
   const printFile = printeers ? (detail?.printMm ? { width: mmToPx(detail.printMm.width), height: mmToPx(detail.printMm.height) } : null) : studio.printFile;
+  const size = usePhotoSizes([photo])[photo || ""] ?? null;
+  // The print area of the model, exactly as the print file has it (lib/pod/catalog.ts mapPrinteers).
+  const frame = printeers && detail?.printMm ? printFile : null;
+  const placement = placed ?? (size ? startingPlacement(size, frame ?? USUAL_CASE) : DEFAULT_PLACEMENT);
+  const layers = printeers && detail?.layers && (detail.layers.bottom || detail.layers.mockup) && !layersFailed ? detail.layers : null;
   const alt = es ? "Vista previa de la funda" : "Pré-visualização da capa";
   // Grouped by brand (the first word), keeping brands that have a single model.
   const groups = (() => {
@@ -925,6 +942,8 @@ export function PhoneCaseStudio() {
     : modelError || !detail ? (es ? "Este modelo ya no está disponible. Elige otro." : "Este modelo já não está disponível. Escolhe outro.")
     : !detail.available ? (es ? "Este modelo está agotado ahora mismo." : "Este modelo está esgotado neste momento.")
     : !detail.printMm ? (es ? "Este modelo no se puede personalizar ahora mismo." : "Este modelo não pode ser personalizado agora.")
+    // Never ordered without a placement: the print would not be what the customer sees.
+    : photo && !size ? (es ? "Preparando tu foto…" : "A preparar a tua foto…")
     : undefined;
 
   const controls = <div className="mt-6 space-y-6">
@@ -938,42 +957,38 @@ export function PhoneCaseStudio() {
       </select>
       {detail?.backorder && detail.reference === modelRef && <span role="status" className="mt-2 block rounded-lg bg-[#f4f6fb] px-2.5 py-1.5 text-[11px] font-bold leading-5 text-[#59627b]">{es ? "Este modelo se fabrica bajo pedido: puede tardar unos días más en enviarse." : "Este modelo é fabricado por encomenda: pode demorar mais alguns dias a ser enviado."}</span>}
     </label>}
-    <PhotoSlots photos={[photo]} count={1} active={0} onActive={() => undefined} onPhoto={(value) => { setPhoto(value); setCrop(DEFAULT_CROP); }} es={es} slotLabel={() => ""} printFile={printFile} />
+    <PhotoSlots photos={[photo]} count={1} active={0} onActive={() => undefined} onPhoto={(value) => { setPhoto(value); setPlaced(null); }} es={es} slotLabel={() => ""} printFile={printFile && { ...printFile, fit: "contain" }} />
     {printeers && !modelRef && <p className="-mt-3 text-[11px] font-bold text-[#9297a4]">{es ? "Elige el modelo de tu móvil para ver el tamaño de foto recomendado: cada funda tiene su propia zona de impresión." : "Escolhe o modelo do teu telemóvel para ver o tamanho de fotografia recomendado: cada capa tem a sua própria área de impressão."}</p>}
-    {printeers && photo && aspect && <div className="rounded-2xl border border-[#eadfd8] bg-white p-4">
-      <p className="text-xs font-black">{es ? "Encuadre de la foto" : "Enquadramento da foto"}</p>
-      <div className="mt-3 flex items-center gap-3">
-        <label htmlFor="case-zoom" className="shrink-0 text-[11px] font-black text-[#59627b]">Zoom</label>
-        <input id="case-zoom" type="range" min={CROP_LIMITS.minZoom} max={CROP_LIMITS.maxZoom} step={0.05} value={crop.zoom} onChange={(event) => setCrop(normalizeCrop({ ...crop, zoom: Number(event.target.value) }))} className="min-w-0 flex-1 accent-[#ee5264]" />
-        <span className="w-11 shrink-0 text-right text-[11px] font-black">{Math.round(crop.zoom * 100)}%</span>
-      </div>
-      <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
-        <p className="text-[11px] leading-4 text-[#7c8191]">{es ? "Arrastra la foto en la vista previa para colocarla." : "Arrasta a foto na pré-visualização para a posicionar."}</p>
-        <button type="button" onClick={() => setCrop(DEFAULT_CROP)} className="text-[11px] font-bold text-[#7c8191] underline underline-offset-4 hover:text-[#ee5264]">{es ? "Centrar" : "Centrar"}</button>
-      </div>
-    </div>}
   </div>;
 
-  const drawnPhone = (content: React.ReactNode, sized = true) => <div className={`relative ${sized ? PHONE_SIZE[shape.size] : "w-[230px]"} overflow-hidden rounded-[42px] border-[9px] shadow-2xl transition-all ${style === "clear" ? "border-white/80 bg-white/30" : style === "tough" ? "border-[#10192e] bg-[#10192e] ring-2 ring-black/20" : "border-[#2b354f] bg-[#2b354f]"}`} style={sized ? undefined : { aspectRatio: aspect ? `${aspect}` : undefined }}>
+  const drawnPhone = (content: React.ReactNode, sized = true) => <div className={`relative ${sized ? PHONE_SIZE[shape.size] : "w-[230px]"} overflow-hidden rounded-[42px] border-[9px] shadow-2xl transition-all ${style === "clear" ? "border-white/80 bg-white/30" : style === "tough" ? "border-[#10192e] bg-[#10192e] ring-2 ring-black/20" : "border-[#2b354f] bg-[#2b354f]"}`} style={sized || !frame ? undefined : { aspectRatio: `${frame.width} / ${frame.height}` }}>
     {content}
     {magsafe && <div className="pointer-events-none absolute left-1/2 top-1/2 z-10 h-28 w-28 -translate-x-1/2 -translate-y-1/2 rounded-full border-[5px] border-white/75 shadow-[0_0_0_1px_rgba(0,0,0,.08)]" aria-hidden="true" />}
     <CameraModule {...shape} />
   </div>;
-  const sample = studio.image || "/images/romantic-couple.png";
+  const sample = studio.image || webImage("/images/romantic-couple.png");
+  const help = es ? "Arrastra la foto para colocarla. Con el teclado: flechas para moverla, + y − para el zoom." : "Arrasta a foto para a colocares. Com o teclado: setas para a mover, + e − para o zoom.";
+  const casePhoto = photo && frame ? { src: photo, photo: size, frame, placement, onChange: setPlaced, alt, help } : null;
   const preview = (
-    <div className="flex min-h-[560px] flex-col items-center justify-center gap-5 rounded-[22px] bg-gradient-to-br from-[#f7dacf] to-[#f4eadf] p-8">
-      {printeers && detail && aspect && photo && productId && detail.layers && (detail.layers.bottom || detail.layers.mockup) && !layersFailed
-        ? <PrinteersCasePreview productId={productId} model={detail} photo={photo} crop={crop} onCrop={setCrop} alt={alt} onFail={() => setLayersFailed(true)} />
-        : printeers && aspect && photo
+    <div className="flex min-h-[560px] flex-col items-center justify-center gap-5 rounded-[22px] bg-gradient-to-br from-[#f7dacf] to-[#f4eadf] p-4 sm:p-8">
+      {/* Next to the photo, so what the zoom does is always in sight (also on a phone). */}
+      {frame && size && <div className="-mb-4 w-full max-w-[430px]"><CalendarPhotoControls product="case" photo={size} frame={frame} placement={placement} onChange={setPlaced} es={es} /></div>}
+      {casePhoto && detail && productId && layers
+        ? <PrinteersCasePreview key={detail.reference} productId={productId} model={detail} {...casePhoto} onFail={() => setLayersFailed(true)} />
+        : casePhoto
           // No usable Printeers layers: the drawn phone, at the exact print shape.
-          // CroppedPhoto is a `relative` box of its own, so it fills an absolute box (giving it
-          // `absolute` directly lost to `relative` and the photo collapsed to nothing).
-          ? drawnPhone(<div className="absolute inset-0"><CroppedPhoto src={photo} aspect={aspect} crop={crop} onCrop={setCrop} alt={alt} className={`h-full w-full ${style === "clear" ? "opacity-85" : ""}`} /></div>, false)
-          : drawnPhone(<>{/* eslint-disable-next-line @next/next/no-img-element */}<img src={photo || sample} alt={alt} className={`h-full w-full object-cover ${style === "clear" ? "opacity-85" : ""} ${photo ? "" : "opacity-60"}`} /></>)}
+          ? drawnPhone(<div className={`absolute inset-0 ${style === "clear" ? "opacity-85" : ""}`}><CalendarPhotoFrame product="case" {...casePhoto} /></div>, false)
+          : photo
+            // No phone model yet: the photo as it will first be placed.
+            ? drawnPhone(<div className={`absolute inset-0 ${style === "clear" ? "opacity-85" : ""}`}><CalendarPhotoFrame product="case" src={photo} photo={size} frame={USUAL_CASE} placement={placement} alt={alt} /></div>)
+            // eslint-disable-next-line @next/next/no-img-element
+            : drawnPhone(<img src={sample} alt={alt} className="h-full w-full object-cover opacity-60" />)}
       <p className={`rounded-full px-4 py-2 text-sm font-black shadow-sm ${modelName ? "bg-white text-[#182443]" : "bg-white/60 text-[#9297a4]"}`}>{modelName ? [modelName, caseName].filter(Boolean).join(" · ") : (es ? "Elige tu modelo de móvil" : "Escolhe o teu modelo de telemóvel")}</p>
     </div>
   );
-  const action = catalogAction(studio, cart, es, [photo], {}, { hint, printFile, zoom: crop.zoom, selection: printeers && modelRef ? { printeers: { productReference: modelRef, crop } } : {} });
+  const layerUrl = (layer: string) => caseLayer(productId || "", modelRef, layer);
+  const draw = async () => photo && frame ? drawCasePreview({ photo, frame, placement, mockup: layers ? { base: layerUrl(layers.bottom ? "bottom" : "mockup"), mask: layers.mask ? layerUrl("mask") : null, top: layers.top ? layerUrl("top") : null, maskCanvas: Boolean(layers.maskCanvas), area: layers } : null }) : null;
+  const action = catalogAction(studio, cart, es, [photo], {}, { hint, printFile, draw, ...(frame ? { placementAt: () => ({ frame, placement }) } : {}), selection: frame && size && modelRef ? { photoFrames: [{ ...placement, photo: size, frame: { width: frame.width, height: frame.height } }], printeers: { productReference: modelRef, crop: DEFAULT_CROP } } : {} });
   return <StudioShell eyebrow={es ? "FUNDAS DE MÓVIL PERSONALIZADAS" : "CAPAS DE TELEMÓVEL PERSONALIZADAS"} title={es ? "Diseña tu funda de móvil con tu foto" : "A tua capa à medida para o teu telemóvel"} body={es ? "Diseña tu funda de móvil o carcasa personalizada con foto: elige el tipo de funda y tu modelo, y sube tu fotografía." : "Escolhe o tipo de capa e o teu modelo de telemóvel, e carrega a tua fotografia."} detail={es ? "Elige entre funda rígida, funda transparente flexible o funda cartera, y crea tu carcasa personalizada con foto para tu modelo de móvil." : undefined} controls={controls} preview={preview} es={es} studio={studio} catalogTitle={es ? "Más fundas" : "Mais capas"} sizeLabel={es ? "Tipo de funda" : "Tipo de capa"} hideOption={(option) => MODEL_OPTION.test(option.name) || MODEL_OPTION.test(option.key)} action={action} />;
 }
 

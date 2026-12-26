@@ -2,18 +2,20 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { AdminPageHeader, AdminShell } from "@/components/admin";
+import { AdminCasePhoto } from "@/components/admin-case-photo";
 import { OptionChips, Thumb } from "@/components/admin-ui";
 import { cloudinaryFilePath } from "@/lib/cloudinary-file";
 import { BrandLoader } from "@/components/loading";
 import { Price, Spinner, StatusBadge, Toast } from "@/components/site";
 import { podProviderLabel, POD_PROVIDER_LABELS, type PodProvider } from "@/lib/products";
+import type { PhotoPlacement } from "@/lib/photo-frame";
 import type { CardCustomization } from "@/lib/store";
 import { uploadErrorMessage, uploadFile } from "@/lib/upload-client";
 import { MAX_FILE_BYTES, uploadProblem, type UploadKind } from "@/lib/upload-rules";
 
 type Issue = { code: string; severity: "blocker" | "warning" | "info"; message: string };
 type Reference = { label: string; side?: string; url: string; width?: number; height?: number };
-type Slot = { unit: number; productRef: string | null; area: string; url: string | null; source: "design" | "customer" | "admin" | null; kind?: "photo" | "pages" | "admin" | "calendar"; description?: string; width?: number; height?: number; format?: string; fit?: "fill" | "pad" | "aspect" | "original"; original?: string | null; verified?: { width: number; height: number } | null; references?: Reference[]; pages?: number };
+type Slot = { unit: number; productRef: string | null; area: string; url: string | null; source: "design" | "customer" | "admin" | null; kind?: "photo" | "pages" | "admin" | "calendar"; description?: string; width?: number; height?: number; format?: string; fit?: "fill" | "pad" | "aspect" | "original"; original?: string | null; verified?: { width: number; height: number } | null; references?: Reference[]; pages?: number; adjusted?: { photo: string; placement: PhotoPlacement } };
 type Item = { id: string; name: string; quantity: number; podProductRef: string | null; podArtwork: Slot[]; podIssues: Issue[]; card: CardCustomization | null; kind: string | null; photos: (string | null)[]; preview: string | null; detail: string | null; options: { name: string; value: string }[]; shipping: { state: "pending" | "shipped" | "delivered"; shipmentIds: string[] } | null };
 type TrackingEvent = { at: string | null; description: string; location: string | null };
 type Shipment = { id: string; carrier: string | null; service: string | null; trackingNumber: string | null; trackingUrl: string | null; status: string; shippedAt: string | null; deliveredAt: string | null; estimatedDelivery: { from: string | null; to: string | null } | null; location: string | null; items: { itemId: string | null; sku?: string | null; quantity: number | null }[]; events: TrackingEvent[] };
@@ -71,6 +73,7 @@ export default function AdminFulfillmentPage() {
   // Opened from an order (/admin/fulfillment?q=CM-…): show that order's print orders.
   useEffect(() => { const given = new URLSearchParams(window.location.search).get("q"); if (given) setQuery(given.slice(0, 120)); }, []);
 
+  // True when it was done; a refusal is shown as a message.
   const act = async (label: string, payload: Record<string, unknown>, success: string) => {
     setBusy(label);
     try {
@@ -80,9 +83,11 @@ export default function AdminFulfillmentPage() {
       if (!response.ok) throw new Error(message || "The action failed");
       setToast(success);
       await load();
+      return true;
     } catch (reason) {
       setToast(`Unable to complete: ${reason instanceof Error ? reason.message : "try again"}`);
       await load();
+      return false;
     } finally {
       setBusy("");
     }
@@ -133,7 +138,7 @@ export default function AdminFulfillmentPage() {
   </AdminShell>;
 }
 
-function Detail({ item, mode, busy, onClose, act, onToast }: { item: Fulfillment; mode: "draft" | "live"; busy: string; onClose: () => void; act: (label: string, payload: Record<string, unknown>, success: string) => Promise<void>; onToast: (message: string) => void }) {
+function Detail({ item, mode, busy, onClose, act, onToast }: { item: Fulfillment; mode: "draft" | "live"; busy: string; onClose: () => void; act: (label: string, payload: Record<string, unknown>, success: string) => Promise<boolean>; onToast: (message: string) => void }) {
   const issues = item.items.flatMap((line) => line.podIssues);
   const onlyWarnings = issues.some((issue) => issue.severity === "warning") && issues.every((issue) => issue.severity !== "blocker");
   // A print order the shop already has (and failed or cancelled) is not sent again under the same reference:
@@ -239,12 +244,13 @@ function requiredSize(slot: Slot) {
   return null;
 }
 
-function ArtworkSlot({ slot, item, editable, busy, act, onToast }: { slot: Slot; item: Item; editable: boolean; busy: string; act: (label: string, payload: Record<string, unknown>, success: string) => Promise<void>; onToast: (message: string) => void }) {
+function ArtworkSlot({ slot, item, editable, busy, act, onToast }: { slot: Slot; item: Item; editable: boolean; busy: string; act: (label: string, payload: Record<string, unknown>, success: string) => Promise<boolean>; onToast: (message: string) => void }) {
   const fileRef = useRef<HTMLInputElement>(null);
   const [url, setUrl] = useState("");
   const [uploading, setUploading] = useState(false);
   const [rendering, setRendering] = useState(false);
   const [previewing, setPreviewing] = useState(false);
+  const [placing, setPlacing] = useState(false);
   const label = `attach-${item.id}-${slot.unit}-${slot.area}`;
   const attach = (value: string) => act(label, { action: "attach", itemId: item.id, unit: slot.unit, area: slot.area, url: value }, "Print file attached");
   // Print files go straight to Cloudinary unchanged (no re-encoding), retried if the connection drops.
@@ -276,6 +282,9 @@ function ArtworkSlot({ slot, item, editable, busy, act, onToast }: { slot: Slot;
   // with no automatic file take a file from the admin. Older slots have no kind.
   // A calendar PDF is made automatically too, but a corrected one can be attached (it must pass the same checks).
   const manual = slot.kind ? slot.kind === "admin" || calendar : !slot.fit && !slot.references?.length;
+  // The photo of a phone case can be placed again, or replaced by a corrected one, until the order is sent.
+  const placeable = editable && item.kind === "PHONE_CASE" && slot.kind === "photo" && slot.fit === "fill" && Boolean(slot.width && slot.height && (slot.adjusted?.photo || slot.original));
+  const reset = () => { if (window.confirm("Remove the attached file and render the print file again from the customer's design?")) void act(`reset-${label}`, { action: "reset", itemId: item.id, unit: slot.unit, area: slot.area }, "Print file rendered from the customer's design"); };
   const checked = slot.verified ? `${slot.verified.width} × ${slot.verified.height} px${slot.width && slot.fit !== "aspect" && slot.verified.width === slot.width && slot.verified.height === slot.height ? " ✓" : ""}` : calendar ? undefined : slot.url ? "size not checked" : undefined;
   return <div className="mt-3 rounded-xl bg-[#fafbfc] p-3 text-[11px]">
     <p className="font-black">Print file{slot.unit ? ` ${slot.unit + 1}` : ""} · {slot.area}</p>
@@ -306,8 +315,13 @@ function ArtworkSlot({ slot, item, editable, busy, act, onToast }: { slot: Slot;
       <input ref={fileRef} type="file" accept={calendar ? "application/pdf" : "image/jpeg,image/png,application/pdf"} className="hidden" onChange={(event) => { const file = event.target.files?.[0]; event.target.value = ""; if (file) void upload(file); }} />
       <input value={url} onChange={(event) => setUrl(event.target.value)} placeholder="or paste an https:// link" className="min-w-[180px] flex-1 rounded-full border border-[#e4e7ee] px-3 py-1.5" aria-label="Print file link" />
       <button type="button" disabled={!url.trim() || Boolean(busy)} onClick={() => void attach(url.trim()).then(() => setUrl(""))} className="rounded-full border border-[#dfd3cc] px-3 py-1.5 font-black disabled:opacity-50">Use link</button>
-      {slot.source === "admin" && (slot.original || calendar) && <button type="button" disabled={Boolean(busy)} onClick={() => { if (window.confirm("Remove the attached file and render the print file again from the customer's design?")) void act(`reset-${label}`, { action: "reset", itemId: item.id, unit: slot.unit, area: slot.area }, "Print file rendered from the customer's design"); }} className="rounded-full border border-[#dfd3cc] px-3 py-1.5 font-black disabled:opacity-50">Use customer&apos;s design</button>}
+      {slot.source === "admin" && (slot.original || calendar) && <button type="button" disabled={Boolean(busy)} onClick={reset} className="rounded-full border border-[#dfd3cc] px-3 py-1.5 font-black disabled:opacity-50">Use customer&apos;s design</button>}
     </div>}
+    {placeable && !placing && <div className="mt-3 flex flex-wrap gap-2">
+      <button type="button" disabled={Boolean(busy)} onClick={() => setPlacing(true)} className="rounded-full bg-[#182443] px-3 py-1.5 font-black text-white disabled:opacity-50">Adjust or replace the photo</button>
+      {slot.source === "admin" && <button type="button" disabled={Boolean(busy)} onClick={reset} className="rounded-full border border-[#dfd3cc] px-3 py-1.5 font-black disabled:opacity-50">Use customer&apos;s design</button>}
+    </div>}
+    {placeable && placing && <AdminCasePhoto photo={slot.adjusted?.photo ?? slot.original!} placement={slot.adjusted?.placement ?? null} frame={{ width: slot.width!, height: slot.height! }} saving={busy === `place-${label}`} onClose={() => setPlacing(false)} onSave={(photo, placement) => void act(`place-${label}`, { action: "place", itemId: item.id, unit: slot.unit, area: slot.area, photo, placement }, "Print file made. Check it, then send or resend the order").then((done) => { if (done) setPlacing(false); })} />}
   </div>;
 }
 
@@ -373,7 +387,7 @@ function PdfPreview({ url, title, download, onClose }: { url: string; title: str
 
 // Orders placed by hand in the print shop's dashboard (e.g. with a corrected calendar PDF), recorded so the site
 // follows them and never sends this print order itself again. Nothing is sent or cancelled by recording one.
-function HandPlaced({ item, busy, act }: { item: Fulfillment; busy: string; act: (label: string, payload: Record<string, unknown>, success: string) => Promise<void> }) {
+function HandPlaced({ item, busy, act }: { item: Fulfillment; busy: string; act: (label: string, payload: Record<string, unknown>, success: string) => Promise<boolean> }) {
   const label = podProviderLabel(item.provider);
   const records = item.tracking.manual || [];
   const [open, setOpen] = useState(false);

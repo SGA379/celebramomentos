@@ -12,8 +12,9 @@
 import { Prisma, type OrderItem, type PodFulfillment, type PodProvider } from "@prisma/client";
 import { waitUntil } from "@vercel/functions";
 import { normalizeCrop, normalizeMugCrops, type ImageCrop } from "@/lib/crop";
-import { normalizePhotoFrame, placePhoto, sameShape, type PhotoFrame } from "@/lib/photo-frame";
+import { normalizePhotoFrame, normalizePlacement, placePhoto, sameShape, type PhotoFrame, type PhotoPlacement } from "@/lib/photo-frame";
 import { CALENDAR_COVER_INDEX, MAX_SELECTION_PHOTOS, POD_PROVIDERS, podProviderFor, variantAttributes } from "@/lib/products";
+import { storedImageSize } from "@/lib/server/image-size";
 import { prisma } from "@/lib/server/prisma";
 import { CARD_SIZES } from "@/lib/data";
 import type { CardDesignSide } from "@/lib/store";
@@ -47,10 +48,13 @@ export const POD_ENABLED_SINCE = new Date("2026-11-01T00:00:00Z");
 export type DesignReference = { label: string; side?: string; url: string; width?: number; height?: number };
 // kind: how the file is made — "photo" / "pages" / "calendar" automatically by the site, "admin" attached by
 // hand (only products with no automatic file). Missing on slots saved before it existed.
-// signature: what a generated file was made from (calendar: year, language, size, photos), to reuse it.
+// signature: what a generated file was made from besides the photo in `original` (calendar: year, language, size,
+// photos; mug: both photos and their framing; phone case: where the photo was placed), to reuse it.
+// adjusted (phone cases): the photo and placement an admin made the attached file from (placePrintPhoto), to open it
+// again. The customer's own photo and design stay as they were ordered.
 // file (calendar PDFs): the generated file's size and MD5 (checked against what is delivered) and the photo
 // resolution and JPEG quality it was saved with.
-export type ArtworkSlot = { unit: number; productRef: string | null; area: string; url: string | null; source: "design" | "customer" | "admin" | null; kind?: "photo" | "pages" | "admin" | "calendar"; description?: string; width?: number; height?: number; format?: "jpg" | "png" | "pdf"; fit?: PhotoFit; original?: string | null; verified?: { width: number; height: number } | null; references?: DesignReference[]; signature?: string; pages?: number; file?: { bytes: number; md5: string; dpi: number; quality: number; maxBytes: number } };
+export type ArtworkSlot = { unit: number; productRef: string | null; area: string; url: string | null; source: "design" | "customer" | "admin" | null; kind?: "photo" | "pages" | "admin" | "calendar"; description?: string; width?: number; height?: number; format?: "jpg" | "png" | "pdf"; fit?: PhotoFit; original?: string | null; verified?: { width: number; height: number } | null; references?: DesignReference[]; signature?: string; adjusted?: { photo: string; placement: PhotoPlacement }; pages?: number; file?: { bytes: number; md5: string; dpi: number; quality: number; maxBytes: number } };
 
 const asObject = (value: unknown) => (value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : {});
 const asString = (value: unknown) => (typeof value === "string" ? value : null);
@@ -125,6 +129,8 @@ export async function planItem(item: OrderItem, previous: ArtworkSlot[], fixedPr
   const podSku = asString(product.sku) || (variant ? variantAttributes(variant.attributes).podSku : null);
   const photos = (Array.isArray(product.photos) ? product.photos : []).map((photo) => (typeof photo === "string" && /^https:\/\//.test(photo) ? photo : null));
   const options = Object.fromEntries(Object.entries(asObject(product.options)).filter(([, value]) => typeof value === "string")) as Record<string, string>;
+  // Phone cases: how the customer placed the photo. Cases designed before it could be shown whole have only a crop.
+  const caseFrame = kind === "PHONE_CASE" && Array.isArray(product.photoFrames) && product.photoFrames[0] ? normalizePhotoFrame(asObject(product.photoFrames[0]) as Partial<PhotoFrame>) : null;
   const mapping = mapOrderItem({
     kind,
     provider,
@@ -135,7 +141,7 @@ export async function planItem(item: OrderItem, previous: ArtworkSlot[], fixedPr
     photoCount: photos.filter(Boolean).length,
     cardSize: asString(personalization.cardSize),
     cardSku: asString(personalization.sku),
-    printeers: printeersSelection(product.printeers),
+    printeers: printeersSelection(product.printeers, caseFrame),
     crop: kind === "MUG" ? normalizeCrop(product.crop as Partial<ImageCrop>) : null,
     mugCrops: kind === "MUG" && product.mugCrops ? normalizeMugCrops(product.mugCrops as { front?: Partial<ImageCrop>; back?: Partial<ImageCrop> }, product.crop as Partial<ImageCrop>) : null,
     // Planned again (e.g. resent): a poster keeps the paper it was first sent with.
@@ -148,6 +154,8 @@ export async function planItem(item: OrderItem, previous: ArtworkSlot[], fixedPr
   // Real pixel sizes of the customer's uploads, attached files and card pages, from our upload records.
   const files = await uploadedFiles([...photos, ...previous.map((slot) => slot.url), ...designPanels.map((panel) => asString(panel.url))]);
   const sizeOf = (url: string | null | undefined) => { const file = url ? files.get(url) : undefined; return file && file.width && file.height && file.mimeType !== "application/pdf" ? { width: file.width, height: file.height } : null; };
+  // Files an admin uploaded before their size was recorded are measured now: without a size they could never be sent.
+  const attachedSize = async (url: string) => sizeOf(url) ?? (isCloudinaryUrl(url) && !/\.pdf($|\?)/i.test(url) ? await storedImageSize(url).catch(() => null) : null);
   // Pages an admin rendered later are kept; otherwise the ones saved at checkout are used.
   const savedPages = previous.find((slot) => slot.references?.length)?.references;
   const cardPages = kind === "POSTCARD" ? savedPages ?? cardDesignPages(designPanels, asString(card.size), files, issues) : [];
@@ -160,7 +168,7 @@ export async function planItem(item: OrderItem, previous: ArtworkSlot[], fixedPr
       const required = spec.kind === "photo" ? (spec.width ? { width: spec.width, height: spec.height } : {}) : spec.kind !== "calendar" && spec.width && spec.height ? { width: spec.width, height: spec.height } : {};
       if (spec.kind === "mug") {
         if (attached) {
-          const verified = sizeOf(attached.url);
+          const verified = await attachedSize(attached.url!);
           artwork.push({ kind: "photo", ...attached, productRef: unit.productRef, area: spec.area, width: spec.width, height: spec.height, format: spec.format, original: null, verified });
           const problem = checkPrintFileSize({ width: spec.width, height: spec.height }, verified, `${prefix}Attached mug print file`);
           if (problem) issues.push(problem);
@@ -168,10 +176,12 @@ export async function planItem(item: OrderItem, previous: ArtworkSlot[], fixedPr
         }
         const front = photos[spec.photoIndex];
         const back = photos[spec.backPhotoIndex];
+        // Kept in `signature`: slots saved before 26 December 2026 have it in `original` and hold a file whose back
+        // photo was not cropped (lib/pod/artwork.ts layerOver), so a file not sent yet is made again.
         const signature = `${front || ""}|${back || ""}|${JSON.stringify(spec.crop)}|${JSON.stringify(spec.backCrop)}`;
         if (!front || !back) {
           issues.push({ code: "missing_photos", severity: "blocker", message: `${prefix}Both front and back mug photos are required` });
-          artwork.push({ kind: "photo", unit: unitIndex, productRef: unit.productRef, area: spec.area, url: null, source: null, width: spec.width, height: spec.height, format: spec.format, original: signature });
+          artwork.push({ kind: "photo", unit: unitIndex, productRef: unit.productRef, area: spec.area, url: null, source: null, width: spec.width, height: spec.height, format: spec.format, signature });
           continue;
         }
         const frontSize = sizeOf(front);
@@ -182,7 +192,7 @@ export async function planItem(item: OrderItem, previous: ArtworkSlot[], fixedPr
         const backWarning = checkPhotoResolution(backHalfSpec, backSize, { accepted: product.qualityAccepted === true });
         if (frontWarning) issues.push({ ...frontWarning, message: `${prefix}Front photo: ${frontWarning.message}` });
         if (backWarning) issues.push({ ...backWarning, message: `${prefix}Back photo: ${backWarning.message}` });
-        const reusable = before?.source === "design" && before.url && before.verified && before.original === signature && before.width === spec.width && before.height === spec.height && before.format === spec.format ? { url: before.url, ...before.verified } : null;
+        const reusable = before?.source === "design" && before.url && before.verified && before.signature === signature && before.width === spec.width && before.height === spec.height && before.format === spec.format ? { url: before.url, ...before.verified } : null;
         let stored = reusable;
         let failure: string | null = null;
         if (!stored) {
@@ -195,13 +205,13 @@ export async function planItem(item: OrderItem, previous: ArtworkSlot[], fixedPr
         }
         if (stored) {
           const verified = { width: stored.width, height: stored.height };
-          artwork.push({ kind: "photo", unit: unitIndex, productRef: unit.productRef, area: spec.area, url: stored.url, source: "design", width: spec.width, height: spec.height, format: spec.format, original: signature, verified });
+          artwork.push({ kind: "photo", unit: unitIndex, productRef: unit.productRef, area: spec.area, url: stored.url, source: "design", width: spec.width, height: spec.height, format: spec.format, signature, verified });
           const problem = checkPrintFileSize({ width: spec.width, height: spec.height }, verified, `${prefix}Mug print file`);
           if (problem) issues.push(problem);
           continue;
         }
         logPod("mug print file not rendered", { itemId: item.id, unit: unitIndex, area: spec.area, failure });
-        artwork.push({ kind: "photo", unit: unitIndex, productRef: unit.productRef, area: spec.area, url: mugFileUrl(front, back, spec, frontSize, backSize), source: "customer", width: spec.width, height: spec.height, format: spec.format, original: signature, verified: null });
+        artwork.push({ kind: "photo", unit: unitIndex, productRef: unit.productRef, area: spec.area, url: mugFileUrl(front, back, spec, frontSize, backSize), source: "customer", width: spec.width, height: spec.height, format: spec.format, signature, verified: null });
         issues.push({ code: "print_file_unverified", severity: "warning", message: `${prefix}The front/back mug print file could not be saved (${failure}); retry it before sending` });
         continue;
       }
@@ -311,7 +321,7 @@ export async function planItem(item: OrderItem, previous: ArtworkSlot[], fixedPr
         // A file an admin attached earlier is kept when the item is planned again; the
         // card pages the customer designed are kept beside it for reference.
         const references = cardPages;
-        const verified = attached ? sizeOf(attached.url) : null;
+        const verified = attached ? await attachedSize(attached.url!) : null;
         artwork.push({ kind: "admin", unit: unitIndex, productRef: unit.productRef, area: spec.area, url: attached?.url || null, source: attached ? "admin" : null, description: spec.description, ...required, verified, ...(references.length ? { references } : {}) });
         if (!attached) issues.push({ code: "print_file_required", severity: "blocker", message: `${prefix}Print file needed: ${spec.description}` });
         else { const problem = checkPrintFileSize(required, verified, `${prefix}Attached print file`); if (problem) issues.push(problem); }
@@ -320,7 +330,7 @@ export async function planItem(item: OrderItem, previous: ArtworkSlot[], fixedPr
       const source = photos[spec.photoIndex];
       const fit = { fit: spec.fit, ...required };
       if (attached) {
-        const verified = sizeOf(attached.url);
+        const verified = await attachedSize(attached.url!);
         artwork.push({ kind: "photo", ...attached, productRef: unit.productRef, ...required, format: spec.format, fit: spec.fit, original: source, verified });
         const problem = checkPrintFileSize(fit, verified, `${prefix}Attached print file`);
         if (problem) issues.push(problem);
@@ -333,8 +343,14 @@ export async function planItem(item: OrderItem, previous: ArtworkSlot[], fixedPr
       }
       const warning = checkPhotoResolution(spec, sizeOf(source), { accepted: product.qualityAccepted === true });
       if (warning) issues.push({ ...warning, message: `${prefix}${warning.message}` });
-      // The final file is rendered once and reused while the photo and the required size stay the same.
-      const reusable = before?.source === "design" && before.url && before.verified && before.original === source && before.width === required.width && before.height === required.height && before.format === spec.format ? { url: before.url, ...before.verified } : null;
+      // The preview was made for a photo or a print area of another shape: what the customer approved cannot be
+      // repeated exactly, so a person looks at the file first (the same rule as calendars).
+      const photoPixels = sizeOf(source);
+      if (spec.placement && caseFrame && ((photoPixels && caseFrame.photo && !sameShape(photoPixels, caseFrame.photo)) || (caseFrame.frame && !sameShape(spec, caseFrame.frame)))) issues.push({ code: "case_preview_differs", severity: "warning", message: `${prefix}The photo or the print area is not the shape the customer's preview had. Open the print file and check it before sending` });
+      // The final file is rendered once and reused while the photo, its placement and the required size stay the same.
+      const signature = spec.placement ? placementSignature(spec.placement) : undefined;
+      const signed = signature ? { signature } : {};
+      const reusable = before?.source === "design" && before.url && before.verified && before.original === source && before.signature === signature && before.width === required.width && before.height === required.height && before.format === spec.format ? { url: before.url, ...before.verified } : null;
       let stored = reusable;
       let failure: string | null = null;
       if (!stored) {
@@ -343,14 +359,14 @@ export async function planItem(item: OrderItem, previous: ArtworkSlot[], fixedPr
       }
       if (stored) {
         const verified = { width: stored.width, height: stored.height };
-        artwork.push({ kind: "photo", unit: unitIndex, productRef: unit.productRef, area: spec.area, url: stored.url, source: "design", ...required, format: spec.format, fit: spec.fit, original: source, verified });
+        artwork.push({ kind: "photo", unit: unitIndex, productRef: unit.productRef, area: spec.area, url: stored.url, source: "design", ...required, format: spec.format, fit: spec.fit, original: source, ...signed, verified });
         const problem = checkPrintFileSize(fit, verified, `${prefix}Print file`);
         if (problem) issues.push(problem);
         continue;
       }
       // Never silently send an unchecked file: the order waits until it is rendered or an admin checks it.
       logPod("print file not rendered", { itemId: item.id, unit: unitIndex, area: spec.area, failure });
-      artwork.push({ kind: "photo", unit: unitIndex, productRef: unit.productRef, area: spec.area, url: printFileUrl(source, spec, sizeOf(source)), source: "customer", ...required, format: spec.format, fit: spec.fit, original: source, verified: null });
+      artwork.push({ kind: "photo", unit: unitIndex, productRef: unit.productRef, area: spec.area, url: printFileUrl(source, spec, sizeOf(source)), source: "customer", ...required, format: spec.format, fit: spec.fit, original: source, ...signed, verified: null });
       issues.push({ code: "print_file_unverified", severity: "warning", message: `${prefix}The final print file could not be saved (${failure}); a link to the customer's photo is used instead. Press “Check again” to retry, or open it before sending` });
     }
   }));
@@ -384,8 +400,10 @@ function cardDesignPages(panels: Record<string, unknown>[], size: string | null,
   return pages;
 }
 
+const placementSignature = ({ fit, zoom, x, y, background }: PhotoPlacement) => `placed:${fit},${zoom},${x},${y},${background}`;
+
 // The Printeers part of a phone case selection, as validated by the server at checkout.
-function printeersSelection(value: unknown) {
+function printeersSelection(value: unknown, placement: PhotoPlacement | null) {
   const data = asObject(value);
   const reference = asString(data.productReference);
   if (!reference) return null;
@@ -395,6 +413,7 @@ function printeersSelection(value: unknown) {
     productReference: reference,
     printMm: typeof mm.width === "number" && typeof mm.height === "number" ? { width: mm.width, height: mm.height } : null,
     crop: Object.keys(crop).length ? normalizeCrop(crop as Partial<ImageCrop>) : null,
+    placement: placement ? normalizePlacement(placement) : null,
   };
 }
 
@@ -1000,15 +1019,35 @@ export async function attachPrintFile(itemId: string, input: { unit: number; are
   const index = slots.findIndex((slot) => slot.unit === input.unit && slot.area === input.area);
   // Card print files are made from the customer's design automatically; they cannot be replaced by hand.
   if (index >= 0 && slots[index].kind === "pages") throw new Error("This print file is made automatically from the customer's design and cannot be replaced");
-  const slot: ArtworkSlot = { ...(index >= 0 ? slots[index] : { unit: input.unit, productRef: item.podProductRef, area: input.area }), url: input.url, source: "admin" };
+  const slot: ArtworkSlot = { ...(index >= 0 ? slots[index] : { unit: input.unit, productRef: item.podProductRef, area: input.area }), url: input.url, source: "admin", adjusted: undefined };
   const next = index >= 0 ? slots.map((current, position) => (position === index ? slot : current)) : [...slots, slot];
   return saveSlots(itemId, fulfillmentId, next);
+}
+
+// Makes the print file of a phone case again from a photo an admin placed (the customer's own, or a corrected one they
+// uploaded), at the exact size the print shop needs. Only while the print order was not sent, or was not produced. The
+// customer's order, photo and design are not changed, and no stored file is overwritten: the new file is attached to
+// the slot, and “Use customer's design” goes back.
+export async function placePrintPhoto(itemId: string, input: { unit: number; area: string; photo: string; placement: PhotoPlacement }) {
+  const { item, fulfillmentId } = await editableItem(itemId);
+  const slots = readArtwork(item.podArtwork);
+  const slot = slots.find((entry) => entry.unit === input.unit && entry.area === input.area);
+  if (!slot || item.podProvider !== "PRINTEERS" || slot.fit !== "fill" || !slot.width || !slot.height) throw new Error("Only the photo of a phone case can be placed here");
+  const file = (await uploadedFiles([input.photo])).get(input.photo);
+  if (!file || !isCloudinaryUrl(input.photo) || !file.mimeType.startsWith("image/")) throw new Error("The photo must be an image uploaded to this shop");
+  const placement = normalizePlacement(input.placement);
+  const spec = { area: slot.area, kind: "photo" as const, photoIndex: 0, fit: "fill" as const, width: slot.width, height: slot.height, format: slot.format === "png" ? "png" as const : "jpg" as const, placement };
+  const made = await renderPrintFile({ orderId: item.orderId, itemId, unit: slot.unit, area: slot.area, sourceUrl: input.photo, sourceSize: file.width && file.height ? file : null, spec });
+  const problem = checkPrintFileSize({ fit: "fill", width: slot.width, height: slot.height }, made);
+  if (problem) throw new Error(problem.message);
+  const next: ArtworkSlot = { ...slot, url: made.url, source: "admin", verified: { width: made.width, height: made.height }, signature: undefined, adjusted: { photo: input.photo, placement } };
+  return saveSlots(itemId, fulfillmentId, slots.map((entry) => (entry === slot ? next : entry)));
 }
 
 // Removes an admin's file so the print file is rendered again from the customer's design.
 export async function resetPrintFile(itemId: string, input: { unit: number; area: string }) {
   const { item, fulfillmentId } = await editableItem(itemId);
-  const next = readArtwork(item.podArtwork).map((slot) => (slot.unit === input.unit && slot.area === input.area && slot.source === "admin" ? { ...slot, url: null, source: null, verified: null } : slot));
+  const next = readArtwork(item.podArtwork).map((slot) => (slot.unit === input.unit && slot.area === input.area && slot.source === "admin" ? { ...slot, url: null, source: null, verified: null, adjusted: undefined } : slot));
   return saveSlots(itemId, fulfillmentId, next);
 }
 

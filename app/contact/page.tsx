@@ -149,11 +149,11 @@ export default function ContactPage() {
                   {sentName ? `Gracias, ${sentName}.` : "Mensaje recibido."}
                 </h2>
                 <p className="relative mt-4 max-w-[400px] text-[15px] leading-7 text-[#68718a]">
-                  Tu mensaje ya está en manos del equipo. Cuando respondan, lo
-                  verás en{" "}
+                  Tu mensaje ya está en manos del equipo. Te responderemos por
+                  email{user && <>{" "}y también lo verás en{" "}
                   <strong className="font-black text-[#182443]">
                     Mi cuenta
-                  </strong>
+                  </strong></>}
                   .
                 </p>
                 <button

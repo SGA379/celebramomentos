@@ -2,13 +2,14 @@
 
 import Link from "next/link";
 import { useState, type CSSProperties } from "react";
+import { webImage } from "@/lib/web-image";
 
 export const magazineHeadline = "Hoy se celebra el 13 cumpleaños de Roberto García";
 export const magazineSubheadline = "¡Que tengas un día tan increíble como tú, Roberto! 🎉 ⚽ 💙";
 export const magazineInsideLeft = "Tus abuelos, tu hermana, papá, mamá y Rocky te queremos mucho.";
 export const magazineInsideRight = "¡Sigue así campeón!!";
 
-const contactSheet = "/images/roberto-match-contact-sheet.png";
+const contactSheet = webImage("/images/roberto-match-contact-sheet.png");
 type PhotoQuadrant = "hero" | "action" | "team" | "family";
 const quadrantPosition: Record<PhotoQuadrant, string> = { hero: "0% 0%", action: "100% 0%", team: "0% 100%", family: "100% 100%" };
 

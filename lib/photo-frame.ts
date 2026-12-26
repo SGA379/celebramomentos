@@ -1,13 +1,15 @@
-// Where a customer's photo sits inside a calendar photo frame. This one module decides it for the studio
-// preview (components/calendar-photo-frame.tsx) and for the print file (lib/pod/print-files.ts), so the
-// calendar is printed exactly as the customer saw it.
+// Where a customer's photo sits inside a frame: a calendar photo box or the print area of a phone case. This one
+// module decides it for the studio preview (components/calendar-photo-frame.tsx) and for the print file
+// (lib/pod/print-files.ts for calendars, lib/pod/artwork.ts for phone cases), so the product is printed exactly as
+// the customer saw it.
 //
 // Nothing is cut off unless the customer asks for it: the default shows the whole photo, centred. Where the photo
 // does not reach (a portrait photo in a landscape frame), the frame shows a blurred, enlarged copy of the same
 // photo (background "blur", the default), or the page's soft panel colour (background "plain"). Photos are never
 // stretched and never leave the frame.
 //
-// This is separate from lib/crop.ts (mugs and phone cases), where a photo always covers the print area.
+// This is separate from lib/crop.ts (mugs, and phone cases designed before photos could be shown whole), where a
+// photo always covers the print area.
 
 type Size = { width: number; height: number };
 export type FrameRect = { x: number; y: number; width: number; height: number };
@@ -28,6 +30,8 @@ export type PhotoFrame = Omit<PhotoPlacement, "background"> & { background?: Pho
 export const DEFAULT_PLACEMENT: PhotoPlacement = { fit: "contain", zoom: 1, x: 0.5, y: 0.5, background: "blur" };
 // How far past "fills the frame" a photo can be enlarged.
 const ZOOM_BEYOND_COVER = 3;
+// A photo may fill its frame without asking only when at least this part of it stays visible.
+const FILL_KEEPS = 0.9;
 // Stored zooms outside this are damaged data; the real limit depends on the photo (maxZoom).
 export const MAX_STORED_ZOOM = 100;
 
@@ -60,6 +64,17 @@ export function viewZoom(photo: Size, frame: Size, placement: Partial<PhotoPlace
   const { fit, zoom } = normalizePlacement(placement);
   return clamp(fit === "cover" ? zoom * coverZoom(photo, frame) : zoom, 1, maxZoom(photo, frame));
 }
+
+// The placement a new photo starts with where a full-bleed print is what most customers want (phone cases): it fills
+// the frame when the two shapes are nearly the same, so at most 5% is cut from each of two opposite edges. Any other
+// photo (landscape, square, most portraits) is shown whole on its blurred background, because nothing here knows where
+// the faces are: only the customer decides what is cut.
+export function startingPlacement(photo: Size, frame: Size): PhotoPlacement {
+  return { ...DEFAULT_PLACEMENT, fit: 1 / coverZoom(photo, frame) >= FILL_KEEPS ? "cover" : "contain" };
+}
+
+// The placement that shows the same part of the photo as a crop saved by lib/crop.ts (zoom 1 fills the frame there).
+export const placementFromCrop = (crop: { zoom: number; x: number; y: number }): PhotoPlacement => normalizePlacement({ fit: "cover", ...crop });
 
 export type PlacedPhoto = {
   // The whole photo as drawn, in frame units from the frame's top-left corner. It can be larger than the frame.
@@ -97,6 +112,14 @@ export function placePhoto(photo: Size, frame: Size, placement: Partial<PhotoPla
     wholePhoto: h.whole && v.whole,
     fillsFrame: h.fills && v.fills,
   };
+}
+
+// The part of the photo a placement shows, in whole photo pixels inside the photo; null for the whole photo.
+export function visiblePixels(photo: Size, placed: PlacedPhoto): FrameRect | null {
+  if (placed.wholePhoto) return null;
+  const x = Math.min(photo.width - 1, Math.max(0, Math.round(placed.source.x)));
+  const y = Math.min(photo.height - 1, Math.max(0, Math.round(placed.source.y)));
+  return { x, y, width: Math.max(1, Math.min(photo.width - x, Math.round(placed.source.width))), height: Math.max(1, Math.min(photo.height - y, Math.round(placed.source.height))) };
 }
 
 // The photo moved by (dx, dy) frame units from where `placement` has it.
@@ -140,13 +163,18 @@ export const BACKGROUND_TRANSFORM = "e_blur:1500/e_brightness:-8";
 export function backgroundPixels(frame: Size): Size {
   return { width: Math.max(1, Math.ceil(frame.width * BACKGROUND_SCALE)), height: Math.max(1, Math.ceil(frame.height * BACKGROUND_SCALE)) };
 }
+// The blur itself, before it is enlarged to the size it is shown or printed at. Used by the address below and by
+// the phone case print file (lib/pod/artwork.ts), so the picture is the same everywhere.
+export function blurTransform(frame: Size) {
+  const landscape = frame.width >= frame.height;
+  const small = landscape ? { width: BACKGROUND_BLUR_SIDE, height: Math.max(1, Math.round((BACKGROUND_BLUR_SIDE * frame.height) / frame.width)) } : { width: Math.max(1, Math.round((BACKGROUND_BLUR_SIDE * frame.width) / frame.height)), height: BACKGROUND_BLUR_SIDE };
+  return `c_fill,g_center,w_${small.width},h_${small.height}/${BACKGROUND_TRANSFORM}`;
+}
 export function blurredBackgroundUrl(src: string, frame: Size): string | null {
   const source = src.match(/^(https:\/\/res\.cloudinary\.com\/[^/]+\/image\/upload\/)(.+)$/);
   if (!source || !validSize(frame)) return null;
   const size = backgroundPixels(frame);
-  const landscape = frame.width >= frame.height;
-  const small = landscape ? { width: BACKGROUND_BLUR_SIDE, height: Math.max(1, Math.round((BACKGROUND_BLUR_SIDE * frame.height) / frame.width)) } : { width: Math.max(1, Math.round((BACKGROUND_BLUR_SIDE * frame.width) / frame.height)), height: BACKGROUND_BLUR_SIDE };
-  return `${source[1]}c_fill,g_center,w_${small.width},h_${small.height}/${BACKGROUND_TRANSFORM}/c_scale,w_${size.width},h_${size.height},b_white,q_60,f_jpg,cs_srgb/${source[2]}`;
+  return `${source[1]}${blurTransform(frame)}/c_scale,w_${size.width},h_${size.height},b_white,q_60,f_jpg,cs_srgb/${source[2]}`;
 }
 
 // Whether the frame shows a blurred background behind this placement: only where the photo leaves part of it uncovered.

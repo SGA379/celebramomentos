@@ -15,6 +15,7 @@ import { CARD_SIZES, DEFAULT_CARD_SIZE, cardSizeText, designCategories, frames, 
 import { PackBanner, packHref } from "@/components/pack-banner";
 import { useBundleMode } from "@/lib/bundle-mode";
 import { usePublicSettings } from "@/lib/public-settings";
+import { webImage } from "@/lib/web-image";
 import { MAX_UPLOAD_MB, UPLOAD_ACCEPT, UPLOAD_FORMATS, prepareUpload } from "@/lib/image-guide";
 import { amountUntilFreeShippingCents, qualifiesForFreeShipping } from "@/lib/shipping";
 import { type EmojiOption } from "@/lib/emojis";
@@ -1112,12 +1113,12 @@ function TemplateStep({
 }) {
   const tx = (es: string, pt: string) => isPortuguese ? pt : es;
   const previewPhotos = [
-    "/images/graduation-celebration.png",
+    webImage("/images/graduation-celebration.png"),
     "/images/vDyvv.jpg",
     "/images/sticker-baby.jpg",
     "/images/sticker-lifestyle-dog.jpg",
   ];
-  const traditionalPreviewPhotos = ["/images/traditional-birthday-preview.png", ...previewPhotos.slice(1)];
+  const traditionalPreviewPhotos = [webImage("/images/traditional-birthday-preview.png"), ...previewPhotos.slice(1)];
   const templateImages = useTemplateImages();
 
   return (

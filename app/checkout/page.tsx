@@ -8,7 +8,7 @@ import { z } from "zod";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { CartItemThumb } from "@/components/cart-item-visual";
 import { rememberCheckout } from "@/lib/checkout-tracker";
-import { LoadingButton } from "@/components/loading-button";
+import { LoadingButton, messageOf } from "@/components/loading-button";
 import { BrandLoader } from "@/components/loading";
 import { Icon } from "@/components/icons";
 import { getSessionUser } from "@/lib/client-session";
@@ -125,7 +125,7 @@ export default function CheckoutPage() {
       setGuestMode(true);
       window.scrollTo({ top: 0 });
     } catch (error) {
-      setToast({ message: error instanceof Error ? error.message : "No se pudo iniciar la compra como invitado.", tone: "error" });
+      setToast({ message: messageOf(error, "No se pudo iniciar la compra como invitado."), tone: "error" });
     } finally {
       setStartingGuest(false);
     }
@@ -237,7 +237,7 @@ export default function CheckoutPage() {
     } catch (error) {
       payLock.current = false;
       setRedirecting(false);
-      const message = error instanceof Error ? error.message : "No se pudo completar el pedido. Inténtalo de nuevo.";
+      const message = messageOf(error, "No se pudo completar el pedido. Comprueba tu conexión e inténtalo de nuevo.");
       setPaymentError(message);
       setToast({ message, tone: "error" });
     }
