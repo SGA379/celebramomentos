@@ -12,7 +12,7 @@ describe("the site's metadata", () => {
   it("carries the Pinterest verification exactly once, in the root layout", () => {
     const withTag = [...files("app"), "app/robots.ts", "app/sitemap.ts"].filter((file) => read(file).includes("p:domain_verify"));
     expect(withTag).toEqual(["app/layout.tsx"]);
-    expect(read("app/layout.tsx")).toContain('other: { "p:domain_verify": "e6fd375e4574317dcf1a8e48148d2b4" }');
+    expect(read("app/layout.tsx")).toContain('other: { "p:domain_verify": "e6fd375e4574317dcf1a8e481f48d2b4" }');
   });
 
   it("no page replaces what it inherits from the layout (tag, sharing picture)", () => {
