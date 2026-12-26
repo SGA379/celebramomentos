@@ -21,7 +21,7 @@ export const metadata: Metadata = {
   description: "Diseña y envía tarjetas personalizadas a España y Portugal.",
   // Every page inherits what follows (none of them sets its own).
   // Pinterest: proves the shop owns this domain. Keep it: Pinterest checks it again from time to time.
-  other: { "p:domain_verify": "e6fd375e4574317dcf1a8e48148d2b4" },
+  other: { "p:domain_verify": "e6fd375e4574317dcf1a8e481f48d2b4" },
   // The picture and texts shown when a page is shared (WhatsApp, Pinterest, Facebook…). The title and the
   // description are each page's own: Next.js fills them in from the page's metadata.
   // (No metadataBase: it would rewrite the canonical address of the home page without its final "/".)
