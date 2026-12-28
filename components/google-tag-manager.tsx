@@ -33,12 +33,26 @@ function loadGtm(containerId: string) {
   document.head.appendChild(script);
 }
 
-// Loads GTM once marketing cookies are accepted, and reports each App Router
+// The Google Ads tag (Google's snippet): it shares the dataLayer and the consent state above. Its `config` command
+// names only this Ads account, so GA4 and the other Ads account inside GTM are not configured a second time. The
+// commands wait for the script: GTM, seeing them earlier, would download the same script again. Later pages need
+// nothing here: the tag reports each navigation by itself, and an extra page view would count it twice.
+function loadGoogleAds(adsId: string) {
+  if (document.getElementById("google-ads-tag")) return;
+  const script = document.createElement("script");
+  script.id = "google-ads-tag";
+  script.onload = () => { gtag("js", new Date()); gtag("config", adsId); };
+  script.async = true;
+  script.src = `https://www.googletagmanager.com/gtag/js?id=${encodeURIComponent(adsId)}`;
+  document.head.appendChild(script);
+}
+
+// Loads GTM and the Google Ads tag once marketing cookies are accepted, and reports each App Router
 // navigation as a `page_view` dataLayer event. The first page is left to the Google tag
 // inside GTM, which sends its own page view when the container loads, so nothing is
-// counted twice. GA4 itself is configured in the GTM dashboard: no gtag.js is loaded
-// here, so there is only ever one measurement path.
-export function GoogleTagManager({ containerId, measurementId }: { containerId: string; measurementId?: string | null }) {
+// counted twice. GA4 itself is configured in the GTM dashboard and never here, so there is
+// only ever one measurement path for it.
+export function GoogleTagManager({ containerId, measurementId, adsId }: { containerId: string; measurementId?: string | null; adsId?: string | null }) {
   const pathname = usePathname();
   const searchParams = useSearchParams();
   const [granted, setGranted] = useState(false);
@@ -75,10 +89,11 @@ export function GoogleTagManager({ containerId, measurementId }: { containerId: 
     if (first) {
       updateConsent(true);
       loadGtm(containerId);
+      if (adsId) loadGoogleAds(adsId);
       return; // the container's own Google tag reports this first page
     }
     dataLayer().push({ event: "page_view", page_path: page, page_location: window.location.href, page_title: document.title });
-  }, [granted, containerId, pathname, searchParams]);
+  }, [granted, containerId, adsId, pathname, searchParams]);
 
   return null;
 }
