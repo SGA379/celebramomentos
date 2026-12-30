@@ -164,6 +164,26 @@ const reviews = [
       detail: "Cartão personalizado",
     },
   },
+  {
+    name: "Virginia Pérez",
+    photos: [{
+     src: "/images/virginia-perez.jpg",
+      width: 150,
+      height: 200,
+      alt: {
+        es: "Funda transparente personalizada para móvil POCO con una fotografía de una perrita",
+        pt: "Capa transparente personalizada para telemóvel POCO com uma fotografia de uma cadelinha",
+      },
+    }],
+    es: {
+      quote: "He recibido esta funda flexible transparente con la foto de mi perrita para mi móvil POCO y me encanta. La foto tiene un poco de relieve y la calidad es muy buena, con los colores súper nítidos. No me imaginaba que quedaría tan bien. Ahora tengo que comprar fundas con fotos para toda mi familia porque les ha gustado mucho cómo queda, mucho mejor que las de Amazon, con diferencia.",
+      detail: "Fundas personalizadas",
+    },
+    pt: {
+      quote: "Recebi esta capa flexível transparente com a foto da minha cadelinha para o meu telemóvel POCO e adorei. A foto tem um ligeiro relevo e a qualidade é muito boa, com cores super nítidas; não imaginava que ficasse tão bom. Agora preciso de comprar capas com fotografias para toda a minha família, porque gostaram muito do resultado — é muito melhor do que as da Amazon, sem dúvida.",
+      detail: "Capas personalizadas",
+    },
+  },
 ];
 
 // Lowest price per category: catalog products (cheapest size) and, for Cards,
