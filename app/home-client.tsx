@@ -613,7 +613,7 @@ export default function Home({ homepageImages, bundles = [] }: { homepageImages:
         </section>
 
         {/* The packs on sale, part of the shop ("Tienda" in the menu opens the categories just above). */}
-        <BundlesSection bundles={bundles} />
+        <BundlesSection bundles={bundles} language={language} />
 
         <section
           id="how"
