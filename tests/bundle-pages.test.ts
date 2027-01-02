@@ -14,7 +14,8 @@ vi.mock("@/components/site", async (original) => ({ ...(await original<typeof im
 
 import { BundleBuilder, BundleCard, BundlesSection } from "@/components/bundles";
 import { useBundleMode, bundleVariantFromUrl, type BundleMode } from "@/lib/bundle-mode";
-import { defaultCardCustomization, resetCart, saveCartItem, store, type CatalogSelection } from "@/lib/store";
+import { localizeBundle } from "@/lib/bundle-translations";
+import { defaultCardCustomization, resetCart, saveCartItem, setLanguage, store, type CatalogSelection } from "@/lib/store";
 import type { BundleView } from "@/lib/server/bundles";
 
 const B = "cm00000000000000000bundle1";
@@ -33,7 +34,7 @@ const view = (overrides: Partial<BundleView> = {}): BundleView => ({
 });
 
 let host: HTMLDivElement; let root: Root;
-beforeEach(() => { host = document.createElement("div"); document.body.appendChild(host); root = createRoot(host); store.dispatch(resetCart()); window.history.replaceState(null, "", "/bundles/special-gift-bundle"); });
+beforeEach(() => { host = document.createElement("div"); document.body.appendChild(host); root = createRoot(host); store.dispatch(resetCart()); store.dispatch(setLanguage("es")); window.history.replaceState(null, "", "/bundles/special-gift-bundle"); });
 afterEach(() => { act(() => root.unmount()); host.remove(); vi.restoreAllMocks(); });
 
 const render = (node: Parameters<Root["render"]>[0]) => act(() => root.render(h(Provider, { store, children: node })));
@@ -139,6 +140,49 @@ describe("a pack's page", () => {
     window.history.replaceState(null, "", "/bundles/special-gift-bundle?instance=pack-aaaaaa");
     render(h(BundleBuilder, { bundle: view({ endsAt: "2026-12-30T12:00:00.000Z" }) }));
     expect(host.textContent).toMatch(/Oferta válida hasta el 30 de diciembre de 2026/);
+  });
+});
+
+describe("packs in Portuguese", () => {
+  const spanish = (overrides: Partial<BundleView> = {}) => {
+    const base = view();
+    return view({
+      name: "Pack de 2 Tazas Personalizadas con Foto | ❤️ Dos Sonrisas, Mil Recuerdos",
+      description: "Un texto que nadie ha traducido",
+      items: [
+        { ...base.items[0], name: "Tazas de cerámica personalizadas", variantName: "11 oz (325 mL)", imageAlt: "Taza de cerámica personalizada con foto" },
+        { ...base.items[2], name: "Imanes con tus fotos", variantName: "3 imanes" },
+      ],
+      ...overrides,
+    });
+  };
+
+  it("the home section follows the language it is given, and switches back", () => {
+    render(h(BundlesSection, { bundles: [spanish()], language: "pt" }));
+    for (const text of ["Combina e poupa", "Pack de 2 Canecas Personalizadas com Foto", "1 × Canecas de cerâmica personalizadas · 2 × Ímanes com as tuas fotos", "Poupas 20%", "56,00 €", "45,00 €"]) expect(host.textContent).toContain(text);
+    expect(host.querySelector("img")!.getAttribute("alt")).toContain("Canecas");
+    expect(links()).toEqual(["/bundles/special-gift-bundle"]);
+    render(h(BundlesSection, { bundles: [spanish()], language: "es" }));
+    for (const text of ["Combina y ahorra", "Pack de 2 Tazas Personalizadas con Foto", "1 × Tazas de cerámica personalizadas · 2 × Imanes con tus fotos", "Ahorras 20%"]) expect(host.textContent).toContain(text);
+  });
+
+  it("the pack's page follows the site's language, with the same links into the studios", () => {
+    window.history.replaceState(null, "", "/bundles/special-gift-bundle?instance=pack-aaaaaa");
+    render(h(BundleBuilder, { bundle: spanish() }));
+    const before = links().filter((href) => href.includes("bundle="));
+    act(() => { store.dispatch(setLanguage("pt")); });
+    for (const text of ["Canecas de cerâmica personalizadas", "3 ímanes", "Preço em separado", "0 de 2 produtos personalizados"]) expect(host.textContent).toContain(text);
+    expect(links().filter((href) => href.includes("bundle="))).toEqual(before);
+  });
+
+  it("changes only the texts, ignores spacing, and keeps a text that has no translation", () => {
+    const bundle = spanish({ name: " Pack de 2 Tazas Personalizadas con Foto |  ❤️ Dos Sonrisas,\r\nMil Recuerdos" });
+    const pt = localizeBundle(bundle, false);
+    expect(pt.name).toBe("Pack de 2 Canecas Personalizadas com Foto | ❤️ Dois Sorrisos, Mil Recordações");
+    expect(pt.description).toBe("Un texto que nadie ha traducido");
+    const withoutTexts = (value: BundleView) => ({ ...value, name: "", description: "", items: value.items.map((item) => ({ ...item, name: "", variantName: "", imageAlt: "" })) });
+    expect(withoutTexts(pt)).toEqual(withoutTexts(bundle));
+    expect(localizeBundle(bundle, true)).toBe(bundle);
   });
 });
 

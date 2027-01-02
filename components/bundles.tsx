@@ -5,22 +5,29 @@ import { useEffect, useMemo, useState } from "react";
 import { useSelector } from "react-redux";
 import { Icon } from "@/components/icons";
 import { PageIntro, Price, SiteFooter, SiteHeader } from "@/components/site";
+import { localizeBundle } from "@/lib/bundle-translations";
 import type { BundleView } from "@/lib/server/bundles";
-import type { RootState } from "@/lib/store"; 
+import type { LanguageState, RootState } from "@/lib/store"; 
 
 // Promotional packs on the storefront: the list, a pack's page where each product is customised, and the
 // home page section. The saving shown here comes from the server (lib/server/bundles.ts); at checkout the
 // server prices the cart again, so these figures never decide what is charged.
 
-const useEs = () => useSelector((state: RootState) => state.language.language) === "es";
+type Language = LanguageState["language"];
+// The language given by the page, or else the one selected on the site.
+const useEs = (language?: Language) => {
+  const selected = useSelector((state: RootState) => state.language.language);
+  return (language ?? selected) === "es";
+};
 const INSTANCE = /^[A-Za-z0-9_-]{6,40}$/;
 const newInstance = () => `pack-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
 
 const cover = (bundle: BundleView) => bundle.imageUrl || bundle.items.find((item) => item.image)?.image || null;
 const contents = (bundle: BundleView) => bundle.items.map((item) => `${item.quantity} × ${item.name}`).join(" · ");
 
-export function BundleCard({ bundle }: { bundle: BundleView }) {
-  const es = useEs();
+export function BundleCard({ bundle: stored, language }: { bundle: BundleView; language?: Language }) {
+  const es = useEs(language);
+  const bundle = localizeBundle(stored, es);
   const image = cover(bundle);
   return <Link href={`/bundles/${bundle.slug}`} className="group flex h-full flex-col overflow-hidden rounded-[24px] border border-[#eadbd3] bg-white shadow-[0_18px_44px_rgba(80,48,38,.1)] transition duration-300 hover:-translate-y-1 hover:shadow-[0_24px_54px_rgba(80,48,38,.18)]">
     <div className="relative aspect-[4/3] overflow-hidden bg-[#f4eee9]">
@@ -46,8 +53,8 @@ export function BundleCard({ bundle }: { bundle: BundleView }) {
 }
 
 // "OFERTAS" on the home page, right under the shop's product categories: only drawn when a pack is on sale.
-export function BundlesSection({ bundles }: { bundles: BundleView[] }) {
-  const es = useEs();
+export function BundlesSection({ bundles, language }: { bundles: BundleView[]; language?: Language }) {
+  const es = useEs(language);
   if (!bundles.length) return null;
   return <section id="bundles" className="scroll-mt-28 bg-[#fffaf5] py-16 md:py-24"><div className="container">
     <div className="mx-auto max-w-[880px] text-center">
@@ -55,7 +62,7 @@ export function BundlesSection({ bundles }: { bundles: BundleView[] }) {
       <h2 className="serif mt-3 text-3xl font-bold tracking-[-.03em] text-[#182443] sm:text-4xl">{es ? "Combina y ahorra" : "Combina e poupa"}</h2>
       <p className="mx-auto mt-4 max-w-[580px] text-sm leading-6 text-[#737b90]">{es ? "Varios productos personalizados juntos, a un precio especial." : "Vários produtos personalizados juntos, a um preço especial."}</p>
     </div>
-    <div className="mx-auto mt-10 grid max-w-[1180px] gap-6 sm:grid-cols-2 lg:grid-cols-3">{bundles.slice(0, 3).map((bundle) => <BundleCard key={bundle.id} bundle={bundle} />)}</div>
+    <div className="mx-auto mt-10 grid max-w-[1180px] gap-6 sm:grid-cols-2 lg:grid-cols-3">{bundles.slice(0, 3).map((bundle) => <BundleCard key={bundle.id} bundle={bundle} language={language} />)}</div>
     {bundles.length > 3 && <p className="mt-8 text-center"><Link href="/bundles" className="text-sm font-black text-[#ee5264] underline underline-offset-4">{es ? "Ver todos los packs" : "Ver todos os packs"}</Link></p>}
   </div></section>;
 }
@@ -73,8 +80,9 @@ export function BundlesList({ bundles }: { bundles: BundleView[] }) {
 // A pack's page: what it includes, the price and the saving, and one "customise" step per product. The products
 // are added to the cart one by one (each in its own studio, with the size the pack fixes); the saving is given
 // in the cart once they are all there.
-export function BundleBuilder({ bundle }: { bundle: BundleView }) {
+export function BundleBuilder({ bundle: stored }: { bundle: BundleView }) {
   const es = useEs();
+  const bundle = useMemo(() => localizeBundle(stored, es), [stored, es]);
   const items = useSelector((state: RootState) => state.cart.items);
   const [instance, setInstance] = useState<string | null>(null);
 
